@@ -476,9 +476,16 @@ fn run() -> Result<()> {
                     }
                     _ => {}
                 }
-                eprintln!("Warning: Failed to initialize R: {}", e);
+                let load_failed = matches!(e, arf_libr::RError::LoadError { .. });
+                eprintln!(
+                    "Warning: Failed to initialize R: {:#}",
+                    anyhow::Error::new(e)
+                );
                 eprintln!("R evaluation will not be available.");
-                eprintln!("Make sure R is installed and R_HOME is set correctly.\n");
+                if !load_failed {
+                    eprintln!("Make sure R is installed and R_HOME is set correctly.");
+                }
+                eprintln!();
                 (false, None)
             }
         }

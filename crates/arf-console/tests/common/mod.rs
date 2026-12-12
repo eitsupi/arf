@@ -13,6 +13,26 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+/// Check the loader's cause without depending on localized OS messages.
+pub fn assert_r_load_failure(stderr: &str, home: &Path) {
+    let path = arf_libr::r_library_path(home);
+    let loader = if cfg!(windows) {
+        "LoadLibraryExW"
+    } else {
+        "dlopen"
+    };
+    let prefix = format!(
+        "Failed to load R shared library at {}: {loader} failed: ",
+        path.display()
+    );
+    assert!(
+        stderr.lines().any(|line| line
+            .split_once(&prefix)
+            .is_some_and(|(_, cause)| !cause.trim().is_empty())),
+        "{stderr}"
+    );
+}
+
 /// Call `check` every `interval` until it returns `Some`, or give up once
 /// `timeout` has elapsed. `check` runs at least once and is evaluated before
 /// the deadline, so a condition that becomes true on the last tick is seen.
