@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- When the R shared library is found but cannot be loaded, arf now reports its path and the system loader's error (#542).
+
 ## [0.7.3-rc.1] - 2026-12-12
 
 ### Fixed

@@ -6,8 +6,12 @@ use thiserror::Error;
 #[derive(Error, Debug)]
 pub enum RError {
     /// Failed to load the R library.
-    #[error("Failed to load R library: {0}")]
-    LoadError(#[from] libloading::Error),
+    #[error("Failed to load R shared library at {}", path.display())]
+    LoadError {
+        path: std::path::PathBuf,
+        #[source]
+        source: libloading::Error,
+    },
 
     /// R library not found.
     #[error("R library not found at: {0}")]

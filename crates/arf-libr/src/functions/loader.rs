@@ -22,8 +22,13 @@ pub(super) fn open_library(library_path: &Path) -> RResult<Library> {
         // RTLD_LAZY = 0x1, RTLD_GLOBAL = 0x100
         const RTLD_LAZY: libc::c_int = 0x1;
         const RTLD_GLOBAL: libc::c_int = 0x100;
-        let unix_lib = UnixLibrary::open(Some(library_path), RTLD_LAZY | RTLD_GLOBAL)
-            .map_err(|e| RError::LibraryNotFound(e.to_string()))?;
+        let unix_lib =
+            UnixLibrary::open(Some(library_path), RTLD_LAZY | RTLD_GLOBAL).map_err(|source| {
+                RError::LoadError {
+                    path: library_path.to_owned(),
+                    source,
+                }
+            })?;
         Ok(Library::from(unix_lib))
     }
 }
@@ -70,8 +75,11 @@ pub(super) fn open_library(library_path: &Path) -> RResult<Library> {
         });
 
         // Now load R.dll with the same flags
-        let win_lib = crate::windows_loader::open(library_path)
-            .map_err(|e| RError::LibraryNotFound(e.to_string()))?;
+        let win_lib =
+            crate::windows_loader::open(library_path).map_err(|source| RError::LoadError {
+                path: library_path.to_owned(),
+                source,
+            })?;
         Ok(Library::from(win_lib))
     }
 }

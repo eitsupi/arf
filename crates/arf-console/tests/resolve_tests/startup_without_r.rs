@@ -33,5 +33,8 @@ fn startup_survives_without_r_on_path() {
         "arf should start and exit cleanly without a usable R library: stderr={}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(String::from_utf8_lossy(&output.stderr).contains("R evaluation will not be available"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("R evaluation will not be available"));
+    assert!(!stderr.contains("Make sure R is installed"), "{stderr}");
+    crate::common::assert_r_load_failure(&stderr, &environment.fake_r_home);
 }

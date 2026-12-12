@@ -373,6 +373,7 @@ fn selected_unloadable_project_library_is_fatal_for_repl_script_and_headless() {
         );
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains("Failed to initialize R"), "{stderr}");
+        common::assert_r_load_failure(&stderr, &fixture.home);
         assert!(!stderr.to_lowercase().contains("falling back"), "{stderr}");
     }
 
@@ -389,5 +390,7 @@ fn selected_unloadable_project_library_is_fatal_for_repl_script_and_headless() {
         .output()
         .unwrap();
     assert!(!headless.status.success());
-    assert!(String::from_utf8_lossy(&headless.stderr).contains("Failed to initialize R"));
+    let stderr = String::from_utf8_lossy(&headless.stderr);
+    assert!(stderr.contains("Failed to initialize R"));
+    common::assert_r_load_failure(&stderr, &fixture.home);
 }
