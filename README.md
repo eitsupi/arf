@@ -54,6 +54,10 @@ introduced in that version. arf cannot start older R versions on Windows.
 
 Pre-built binaries are available from [GitHub Releases](https://github.com/eitsupi/arf/releases).
 
+On Linux, these binaries require glibc. If your glibc is too old for the
+installer, [build from source](#build-from-source). On musl systems such as
+Alpine Linux, arf needs a dynamically linked build to load R.
+
 #### Shell Installer (Linux/macOS)
 
 ```sh

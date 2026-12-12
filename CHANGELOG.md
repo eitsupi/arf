@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Removed
+
+- Stopped distributing static musl binaries because they cannot load R. The Linux installer now refuses installation on older glibc systems that previously received these binaries (#542).
+
 ### Fixed
 
 - When the R shared library is found but cannot be loaded, arf now reports its path and the system loader's error (#542).
