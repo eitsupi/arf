@@ -96,6 +96,11 @@ jobs:
           dependencies: '"hard"'
       - name: Cache Rust
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Use cargo-dist's CRT settings with released R
+        if: runner.os == 'Windows' && matrix.r-version == 'release'
+        run: |
+          "CARGO_BUILD_TARGET=x86_64-pc-windows-msvc" >> $env:GITHUB_ENV
+          "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=-Ctarget-feature=+crt-static" >> $env:GITHUB_ENV
       - name: Run tests
         timeout-minutes: 20
         env:
@@ -106,6 +111,16 @@ jobs:
           --all-features
           --workspace
           --locked
+      - name: Check that arf shares the system UCRT without requiring the VC++ Redistributable
+        if: runner.os == 'Windows' && matrix.r-version == 'release'
+        run: |
+          $imports = llvm-readobj --coff-imports "target/$env:CARGO_BUILD_TARGET/debug/arf.exe" | Out-String
+          if ($imports -notmatch 'Name: (api-ms-win-crt-stdio-|ucrtbase\.dll)') {
+            throw 'Expected arf to share the system UCRT with R'
+          }
+          if ($imports -match 'Name: (VCRUNTIME|MSVCP)\d+.*\.dll') {
+            throw "Unexpected VC++ runtime dependency: $($Matches[0])"
+          }
       - name: Upload terminal diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
