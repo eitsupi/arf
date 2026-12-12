@@ -35,7 +35,6 @@ jobs:
       - uses: r-lib/setup-rig@279aff07eb5835be35a05bf3bbd323c6b6129d0a # v1
         with:
           r-version: release
-          enable-cache: "false"
       - name: Evaluate an R expression with the packaged executable
         shell: python
         env:
