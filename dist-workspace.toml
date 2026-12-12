@@ -9,6 +9,8 @@ cargo-dist-version = "0.34.0"
 ci = "github"
 # The installers to generate for each app
 installers = ["shell", "powershell"]
+global-artifacts-jobs = ["./smoke-archives"]
+github-custom-job-permissions = { "smoke-archives" = { contents = "read" } }
 # Target platforms to build apps for (Rust target-triple syntax)
 targets = [
   "aarch64-apple-darwin",

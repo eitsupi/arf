@@ -1,0 +1,63 @@
+name: Smoke test release archives
+
+on:
+  workflow_call:
+    inputs:
+      # cargo-dist passes its release plan to every custom job.
+      plan:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: artifacts-build-local-${{ matrix.target }}
+      - uses: r-lib/setup-rig@279aff07eb5835be35a05bf3bbd323c6b6129d0a # v1
+        with:
+          r-version: release
+      - name: Evaluate an R expression with the packaged executable
+        shell: python
+        env:
+          PACKAGE: arf-console-${{ matrix.target }}
+        run: |
+          import os
+          import shutil
+          import subprocess
+          import tempfile
+          from pathlib import Path
+
+          package = os.environ["PACKAGE"]
+          with tempfile.TemporaryDirectory() as tmp:
+              if os.name == "nt":
+                  shutil.unpack_archive(package + ".zip", tmp)
+                  arf = Path(tmp) / "arf.exe"
+              else:
+                  shutil.unpack_archive(package + ".tar.xz", tmp)
+                  arf = Path(tmp) / package / "arf"
+
+              result = subprocess.run(
+                  [arf, "--vanilla", "-e", "cat(6L * 7L)"],
+                  check=True, stdout=subprocess.PIPE, text=True, timeout=30,
+              )
+              if result.stdout.strip() != "42":
+                  raise SystemExit(f"Expected 42, got {result.stdout!r}")
