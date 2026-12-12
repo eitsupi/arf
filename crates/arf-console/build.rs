@@ -34,7 +34,19 @@ fn main() {
     println!("cargo:rerun-if-env-changed=CARGO_CFG_TARGET_ENV");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         match std::env::var("CARGO_CFG_TARGET_ENV").as_deref() {
-            Ok("msvc") => println!("cargo:rustc-link-arg-bin=arf=/STACK:10485760"),
+            Ok("msvc") => {
+                println!("cargo:rustc-link-arg-bin=arf=/STACK:10485760");
+                // cargo-dist enables crt-static. Share the system UCRT with R so
+                // packages such as rgl can redirect and restore stderr without
+                // leaving the console with a stale handle. Keep VCRuntime static
+                // so the executable needs no Visual C++ Redistributable.
+                if std::env::var("CARGO_CFG_TARGET_FEATURE")
+                    .is_ok_and(|features| features.split(',').any(|f| f == "crt-static"))
+                {
+                    println!("cargo:rustc-link-arg-bin=arf=/NODEFAULTLIB:libucrt.lib");
+                    println!("cargo:rustc-link-arg-bin=arf=/DEFAULTLIB:ucrt.lib");
+                }
+            }
             Ok("gnu") => println!("cargo:rustc-link-arg-bin=arf=-Wl,--stack,10485760"),
             Ok(environment) => println!(
                 "cargo:warning=Windows stack reserve is not configured for target environment {environment}"
