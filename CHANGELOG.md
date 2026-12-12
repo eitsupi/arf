@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Prebuilt GNU/Linux binaries for x86_64 and ARM64 now support glibc 2.28 and later (#542).
+
 ### Removed
 
 - Stopped distributing static musl binaries because they cannot load R. The Linux installer now refuses installation on older glibc systems that previously received these binaries (#542).
