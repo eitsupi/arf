@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.7.3-rc.1] - 2026-12-12
+
 ### Fixed
 
 - On Windows, loading rgl no longer causes the prompt and other stderr output to disappear in prebuilt binaries (#536).
