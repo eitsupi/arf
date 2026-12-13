@@ -99,7 +99,7 @@ unsafe fn fetch_call(lib: &RLibrary, expr: SEXP, env: SEXP) -> Option<(RecordLoc
 ///
 /// Reads `CHAR` without translation, so a non-ASCII path in a non-UTF-8
 /// native encoding is not recognized.
-unsafe fn scalar_utf8_string(lib: &RLibrary, value: SEXP) -> Option<String> {
+pub(super) unsafe fn scalar_utf8_string(lib: &RLibrary, value: SEXP) -> Option<String> {
     let altrep = lib.altrep?;
     // Only return a pointer to bytes owned by the ordinary, rooted vector.
     // Copy them before any further R calls, outside the longjmp boundary.

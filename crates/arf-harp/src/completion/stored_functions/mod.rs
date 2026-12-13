@@ -9,7 +9,8 @@
 //! and anything else is [`FunctionKind::Unknown`], which callers treat as
 //! "not known to be a function" without evaluating anything.
 //!
-//! Two entry points exist:
+//! [`lookup`] uses these to classify names, `pkg::name` and `pkg:::name`
+//! candidates for completion. Two entry points exist:
 //!
 //! - [`exported_function_kinds`] looks up `pkg::name` by name for a package
 //!   whose namespace is not loaded. Only explicit exports whose source
@@ -22,14 +23,14 @@
 //!   call and cannot verify arbitrary user-defined promises.
 
 mod db;
+pub(crate) mod lookup;
 mod promise;
 #[cfg(test)]
 mod tests;
 
 use crate::lib_paths::{cached_lib_paths, installed_package_dir};
-use crate::namespace_registry::namespace_is_loaded;
 use rd_rds::package::{MetadataField, NamespaceMetadata, StoredKind};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 pub use promise::delayed_function_kind;
 
@@ -132,28 +133,4 @@ fn is_imported(metadata: &NamespaceMetadata, source_name: &str) -> bool {
         MetadataField::Missing => false,
         _ => true,
     }
-}
-
-/// Split `pkg::name` into package and export when the namespace of `pkg` is
-/// known not to be loaded, so that [`exported_function_kinds`] applies.
-///
-/// `pkg:::name`, non-syntactic names (which R's completion returns
-/// unquoted and which are never given parentheses), and packages whose
-/// loaded state cannot be read without evaluation return `None`.
-/// `loaded` caches the loaded state per package for one batch.
-pub(crate) fn unloaded_export<'a>(
-    name: &'a str,
-    loaded: &mut HashMap<String, Option<bool>>,
-) -> Option<(&'a str, &'a str)> {
-    let (package, export) = name.split_once("::")?;
-    if export.starts_with(':')
-        || !super::static_exports::is_package_name(package)
-        || !super::static_formals::is_valid_identifier(export)
-    {
-        return None;
-    }
-    let is_loaded = *loaded
-        .entry(package.to_owned())
-        .or_insert_with(|| namespace_is_loaded(package));
-    (is_loaded == Some(false)).then_some((package, export))
 }

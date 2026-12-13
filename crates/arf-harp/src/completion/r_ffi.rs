@@ -1,5 +1,6 @@
 //! R FFI used by completion.
 
+use super::stored_functions::lookup;
 use crate::error::{HarpError, HarpResult};
 use crate::escape_r_string;
 use crate::ffi::{EvalPayload, eval_callback};
@@ -352,34 +353,47 @@ unsafe fn extract_single_string(sexp: SEXP) -> HarpResult<String> {
 /// Check if the given names are functions in R.
 ///
 /// Returns a vector of booleans indicating whether each name is known to be
-/// a function. `pkg::name` candidates of a package whose namespace is not
-/// loaded are classified from the installed code database without loading
-/// it (see [`super::stored_functions`]); a name whose type is unknown there
-/// is reported as not a function. The remaining names are checked in a
-/// single R call.
+/// a function. Names, `pkg::name` and `pkg:::name` are never evaluated:
+/// their bindings are read without forcing promises or calling active
+/// bindings, a namespace that is not loaded is read from the installed code
+/// database without loading it (see [`super::stored_functions`]), and a
+/// name whose type is not known that way is reported as not a function.
+/// Member access (`$`, `@`, `[[`, `[`) is checked in a single R call.
 ///
 /// # Arguments
 /// * `names` - The names to check
 ///
 /// # Note
 /// For performance, callers should limit the number of names checked.
-/// Checking ~50 names takes <1ms, but thousands can take 100+ms.
 pub fn check_if_functions(names: &[&str]) -> HarpResult<Vec<bool>> {
     let mut result = vec![false; names.len()];
     let mut in_r: Vec<(usize, &str)> = Vec::new();
-    let mut unloaded: std::collections::BTreeMap<&str, Vec<(usize, &str)>> =
+    let mut unloaded: std::collections::BTreeMap<String, Vec<(usize, String)>> =
         std::collections::BTreeMap::new();
-    let mut loaded_cache = std::collections::HashMap::new();
+    let mut namespaces = lookup::Namespaces::default();
+    if names.is_empty() {
+        return Ok(result);
+    }
+    let lib = r_library()?;
+    let suppress_parser_errors = super::SuppressStderrGuard::new();
     for (index, name) in names.iter().enumerate() {
-        match super::stored_functions::unloaded_export(name, &mut loaded_cache) {
-            Some((package, export)) => unloaded.entry(package).or_default().push((index, export)),
-            None => in_r.push((index, name)),
+        match lookup::parse_lookup(lib, name) {
+            Some(lookup::Lookup::Exported { package, name })
+                if namespaces.is_unloaded(&package) =>
+            {
+                unloaded.entry(package).or_default().push((index, name))
+            }
+            Some(lookup::Lookup::Member) => in_r.push((index, name)),
+            // SAFETY: completion runs on the R thread.
+            Some(found) => result[index] = unsafe { lookup::is_function(&found, &mut namespaces) },
+            None => {}
         }
     }
+    drop(suppress_parser_errors);
 
     for (package, entries) in unloaded {
-        let exports: Vec<&str> = entries.iter().map(|(_, export)| *export).collect();
-        let kinds = super::stored_functions::exported_function_kinds(package, &exports);
+        let exports: Vec<&str> = entries.iter().map(|(_, export)| export.as_str()).collect();
+        let kinds = super::stored_functions::exported_function_kinds(&package, &exports);
         for ((index, _), kind) in entries.iter().zip(kinds) {
             result[*index] = kind == super::stored_functions::FunctionKind::Function;
         }
@@ -395,7 +409,7 @@ pub fn check_if_functions(names: &[&str]) -> HarpResult<Vec<bool>> {
     Ok(result)
 }
 
-/// Check names with R in a single call, evaluating only lookups.
+/// Check member access with R in a single call, evaluating only lookups.
 fn check_if_functions_in_r(names: &[&str]) -> HarpResult<Vec<bool>> {
     if names.is_empty() {
         return Ok(vec![]);
@@ -441,24 +455,6 @@ fn check_if_functions_in_r(names: &[&str]) -> HarpResult<Vec<bool>> {
                         all(vapply(args[-1L], is_index, logical(1))),
                     FALSE)
             }}
-            # `pkg::name` also resolves a package's lazy data, whose type is
-            # known only after loading it. Completion never loads data to
-            # decide on parentheses, so such names are not evaluated.
-            exports_cache <- new.env(hash = TRUE, parent = emptyenv())
-            is_lazydata_only <- function(pkg, name) {{
-                if (!exists(pkg, envir = exports_cache, inherits = FALSE)) {{
-                    assign(pkg, getNamespaceExports(pkg), envir = exports_cache)
-                }}
-                if (name %in% get(pkg, envir = exports_cache, inherits = FALSE)) {{
-                    return(FALSE)
-                }}
-                lazydata <- tryCatch(
-                    getNamespaceInfo(pkg, "lazydata"),
-                    error = function(e) NULL
-                )
-                is.environment(lazydata) &&
-                    exists(name, envir = lazydata, inherits = FALSE)
-            }}
             vapply(names, function(n) {{
                 # Evaluate the parsed expression to handle simple names,
                 # pkg::func, and obj$member syntax.
@@ -466,15 +462,12 @@ fn check_if_functions_in_r(names: &[&str]) -> HarpResult<Vec<bool>> {
                     exprs <- parse(text = n, keep.source = FALSE)
                     if (length(exprs) != 1L || !is_lookup(exprs[[1L]])) return(FALSE)
                     expr <- exprs[[1L]]
-                    # Never load a namespace just to decide on parentheses:
-                    # static candidates can name packages that are not loaded.
-                    if (is.call(expr) && (identical(expr[[1L]], as.name("::")) ||
-                        identical(expr[[1L]], as.name(":::"))) &&
-                        !isNamespaceLoaded(as.character(expr[[2L]]))) {{
-                        return(FALSE)
-                    }}
-                    if (is.call(expr) && identical(expr[[1L]], as.name("::")) &&
-                        is_lazydata_only(as.character(expr[[2L]]), as.character(expr[[3L]]))) {{
+                    # Names, `pkg::name` and `pkg:::name` are read without
+                    # evaluation before this call; anything reaching here in
+                    # those forms is not known to be a function.
+                    if (is.symbol(expr) || (is.call(expr) &&
+                        (identical(expr[[1L]], as.name("::")) ||
+                         identical(expr[[1L]], as.name(":::"))))) {{
                         return(FALSE)
                     }}
                     env <- globalenv()

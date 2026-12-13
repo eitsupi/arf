@@ -1,6 +1,33 @@
 use super::support::{DEFAULT_CONFIG, PROMPT, Terminal, run_case_with};
 use anyhow::Result;
 
+#[test]
+fn fuzzy_namespace_completion_adds_parentheses_to_quoted_operators() -> Result<()> {
+    let builder = Terminal::builder("fuzzy-namespace-quoted-operator")
+        .config(format!(
+            "{DEFAULT_CONFIG}[experimental.r_completion]\nfuzzy = true\n"
+        ))
+        .args(["--no-banner", "--no-auto-match"]);
+    run_case_with(builder, |terminal| {
+        terminal.wait_for_first_prompt()?;
+        terminal.write("quote(base::")?;
+        terminal.key("Tab")?;
+        terminal.wait_for("quoted operator is offered as a function", |state, _| {
+            state
+                .text
+                .lines()
+                .any(|line| line.contains("base::`!`()") && line.ends_with("function"))
+        })?;
+        terminal.key("Enter")?;
+        terminal.wait_for("quoted operator is accepted", |_, line| {
+            line.trim_end().ends_with("quote(base::`!`()")
+        })?;
+        terminal.key("End")?;
+        terminal.submit(")", "base::`!`()", PROMPT)?;
+        terminal.quit()
+    })
+}
+
 /// Fuzzy `pkg::` completion must offer lazy-loaded datasets, which
 /// `getNamespaceExports()` does not list, without adding parentheses.
 #[test]
@@ -61,6 +88,48 @@ fn static_exports_complete_without_loading_namespace() -> Result<()> {
             terminal.submit(
                 r#"cat("splines loaded:", isNamespaceLoaded("splines"), "\n")"#,
                 "splines loaded: FALSE",
+                PROMPT,
+            )?;
+            terminal.quit()
+        })?;
+    }
+    Ok(())
+}
+
+/// Completing a name bound to an unforced promise, in an attached
+/// environment, leaves the promise unforced, with and without fuzzy
+/// namespace completion.
+#[test]
+fn completion_does_not_force_promises() -> Result<()> {
+    for fuzzy in [false, true] {
+        let builder = Terminal::builder(format!("unforced-promise-fuzzy-{fuzzy}"))
+            .config(format!(
+                "{DEFAULT_CONFIG}[experimental.r_completion]\nfuzzy = {fuzzy}\n"
+            ))
+            .args(["--no-banner", "--no-auto-match"]);
+        run_case_with(builder, |terminal| {
+            terminal.wait_for_first_prompt()?;
+            terminal.submit(
+                r#"arf_forced <- FALSE; arf_env <- new.env(); delayedAssign("arfprobe_value", { arf_forced <<- TRUE; function() NULL }, assign.env = arf_env); attach(arf_env, name = "arfprobe"); cat("ready\n")"#,
+                "ready",
+                PROMPT,
+            )?;
+            terminal.write("quote(arfprobe_val")?;
+            terminal.key("Tab")?;
+            terminal.wait_for("promise name is offered", |state, _| {
+                state
+                    .text
+                    .lines()
+                    .any(|line| line.trim() == "arfprobe_value")
+            })?;
+            terminal.key("Enter")?;
+            terminal.wait_for("promise name is completed", |_, line| {
+                line.trim_end().ends_with("quote(arfprobe_value")
+            })?;
+            terminal.submit(")", "arfprobe_value", PROMPT)?;
+            terminal.submit(
+                r#"cat("forced:", arf_forced, "\n")"#,
+                "forced: FALSE",
                 PROMPT,
             )?;
             terminal.quit()

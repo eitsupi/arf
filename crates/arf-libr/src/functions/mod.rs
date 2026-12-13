@@ -93,6 +93,8 @@ pub struct RLibrary {
     pub rf_cons: unsafe extern "C" fn(SEXP, SEXP) -> SEXP,
     pub car: unsafe extern "C" fn(SEXP) -> SEXP,
     pub cdr: unsafe extern "C" fn(SEXP) -> SEXP,
+    /// `ENCLOS`: the enclosing environment of an environment.
+    pub enclos: unsafe extern "C" fn(SEXP) -> SEXP,
 
     // Logical vector access
     pub logical: unsafe extern "C" fn(SEXP) -> *mut c_int,
@@ -123,6 +125,7 @@ pub struct RLibrary {
     pub r_globalenv: *mut SEXP,
     pub r_baseenv: *mut SEXP,
     pub r_basenamespace: *mut SEXP,
+    pub r_emptyenv: *mut SEXP,
     pub r_unboundvalue: *mut SEXP,
     pub r_namessymbol: *mut SEXP,
     pub r_classsymbol: *mut SEXP,
@@ -407,6 +410,7 @@ impl RLibrary {
             load_symbol!(rf_cons, b"Rf_cons\0");
             load_symbol!(car, b"CAR\0");
             load_symbol!(cdr, b"CDR\0");
+            load_symbol!(enclos, b"ENCLOS\0");
 
             // Load logical access
             load_symbol!(logical, b"LOGICAL\0");
@@ -432,6 +436,7 @@ impl RLibrary {
             load_ptr!(r_globalenv, b"R_GlobalEnv\0", SEXP);
             load_ptr!(r_baseenv, b"R_BaseEnv\0", SEXP);
             load_ptr!(r_basenamespace, b"R_BaseNamespace\0", SEXP);
+            load_ptr!(r_emptyenv, b"R_EmptyEnv\0", SEXP);
             load_ptr!(r_unboundvalue, b"R_UnboundValue\0", SEXP);
             load_ptr!(r_namessymbol, b"R_NamesSymbol\0", SEXP);
             load_ptr!(r_classsymbol, b"R_ClassSymbol\0", SEXP);
@@ -766,6 +771,7 @@ impl RLibrary {
                 rf_cons,
                 car,
                 cdr,
+                enclos,
                 logical,
                 integer,
                 real,
@@ -779,6 +785,7 @@ impl RLibrary {
                 r_globalenv,
                 r_baseenv,
                 r_basenamespace,
+                r_emptyenv,
                 r_unboundvalue,
                 r_namessymbol,
                 r_classsymbol,
