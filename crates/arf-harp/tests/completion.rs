@@ -15,6 +15,7 @@ fn get_completions(
     timeout_ms: u64,
 ) -> arf_harp::HarpResult<Vec<String>> {
     get_completions_with_policy(line, cursor_pos, timeout_ms, &StaticFormalsPolicy::off())
+        .map(|completions| completions.candidates)
 }
 
 /// Regression test for GitHub issue #204:
@@ -223,6 +224,31 @@ fn test_check_if_functions_never_runs_assignments() {
             "#,
         )
         .expect("function detection must not run assignments");
+    });
+}
+
+/// `pkg::name` may resolve to lazy data. Function detection must report it
+/// as not a function without loading it, so its promise stays unforced,
+/// while exported functions of the same package are still detected.
+#[test]
+fn test_check_if_functions_does_not_load_lazy_data() {
+    with_r!(test_check_if_functions_does_not_load_lazy_data, {
+        let lazydata =
+            arf_harp::eval_string(r#"invisible(getNamespaceInfo("datasets", "lazydata"))"#)
+                .expect("datasets lazy data should be available");
+        let state = || unsafe { arf_harp::binding::inspect_binding(lazydata.sexp(), "mtcars") };
+        assert!(
+            matches!(state(), Ok(arf_harp::binding::BindingState::Delayed { .. })),
+            "mtcars should start as an unforced promise"
+        );
+
+        let names = vec!["datasets::mtcars", "base::print"];
+        let result = arf_harp::completion::check_if_functions(&names).expect("should succeed");
+        assert_eq!(result, vec![false, true]);
+        assert!(
+            matches!(state(), Ok(arf_harp::binding::BindingState::Delayed { .. })),
+            "function detection must not load lazy data"
+        );
     });
 }
 

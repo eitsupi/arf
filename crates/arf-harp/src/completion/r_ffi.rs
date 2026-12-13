@@ -405,6 +405,24 @@ pub fn check_if_functions(names: &[&str]) -> HarpResult<Vec<bool>> {
                         all(vapply(args[-1L], is_index, logical(1))),
                     FALSE)
             }}
+            # `pkg::name` also resolves a package's lazy data, whose type is
+            # known only after loading it. Completion never loads data to
+            # decide on parentheses, so such names are not evaluated.
+            exports_cache <- new.env(hash = TRUE, parent = emptyenv())
+            is_lazydata_only <- function(pkg, name) {{
+                if (!exists(pkg, envir = exports_cache, inherits = FALSE)) {{
+                    assign(pkg, getNamespaceExports(pkg), envir = exports_cache)
+                }}
+                if (name %in% get(pkg, envir = exports_cache, inherits = FALSE)) {{
+                    return(FALSE)
+                }}
+                lazydata <- tryCatch(
+                    getNamespaceInfo(pkg, "lazydata"),
+                    error = function(e) NULL
+                )
+                is.environment(lazydata) &&
+                    exists(name, envir = lazydata, inherits = FALSE)
+            }}
             vapply(names, function(n) {{
                 # Evaluate the parsed expression to handle simple names,
                 # pkg::func, and obj$member syntax.
@@ -412,6 +430,10 @@ pub fn check_if_functions(names: &[&str]) -> HarpResult<Vec<bool>> {
                     exprs <- parse(text = n, keep.source = FALSE)
                     if (length(exprs) != 1L || !is_lookup(exprs[[1L]])) return(FALSE)
                     expr <- exprs[[1L]]
+                    if (is.call(expr) && identical(expr[[1L]], as.name("::")) &&
+                        is_lazydata_only(as.character(expr[[2L]]), as.character(expr[[3L]]))) {{
+                        return(FALSE)
+                    }}
                     env <- globalenv()
                     if (is.call(expr) && length(expr) == 3L &&
                         identical(expr[[1L]], as.name("$"))) {{
