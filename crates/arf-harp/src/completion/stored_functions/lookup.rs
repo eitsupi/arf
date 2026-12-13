@@ -11,81 +11,150 @@
 
 use super::{FunctionKind, delayed_function_kind};
 use crate::binding::{BindingState, inspect_binding};
-use arf_libr::{RLibrary, SEXP, SexpType, r_library};
+use crate::ffi::top_level_exec;
+use arf_libr::{CE_UTF8, ParseStatus, RLibrary, SEXP, SexpType, r_library};
 use std::collections::HashMap;
+use std::ffi::CStr;
 
 /// A candidate the lookup can resolve.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Lookup<'a> {
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Lookup<T> {
     /// A name, looked up from the global environment.
-    Symbol(&'a str),
+    Symbol(T),
     /// `package::name`.
-    Exported { package: &'a str, name: &'a str },
+    Exported { package: T, name: T },
     /// `package:::name`.
-    Internal { package: &'a str, name: &'a str },
+    Internal { package: T, name: T },
+    /// Member access handled by the existing R lookup.
+    Member,
 }
 
-/// Recognize a candidate the lookup resolves. Non-syntactic names (which
-/// R's completion returns unquoted, and which never get parentheses) and
-/// member access return `None`.
-pub(crate) fn parse_lookup(candidate: &str) -> Option<Lookup<'_>> {
-    if let Some((package, rest)) = candidate.split_once("::") {
-        if !super::super::static_exports::is_package_name(package) {
+/// Parse a single expression without evaluating it. The parser handles R's
+/// locale rules and decodes backtick escapes before we inspect the binding.
+pub(crate) fn parse_lookup(lib: &RLibrary, candidate: &str) -> Option<Lookup<String>> {
+    if candidate.is_empty() || candidate.contains('\0') {
+        return None;
+    }
+    let len = candidate.len().try_into().ok()?;
+    let bytes = candidate.as_ptr();
+    // SAFETY: the input outlives the call. Any names returned from the
+    // callback are interned symbols, which do not need GC protection.
+    let parsed = unsafe {
+        top_level_exec(move || {
+            let string = (lib.rf_protect)((lib.rf_mkcharlence)(bytes.cast(), len, CE_UTF8));
+            let source = (lib.rf_protect)((lib.rf_scalarstringmaybe)(string));
+            let mut status = ParseStatus::Null;
+            let expressions = (lib.rf_protect)((lib.r_parsevector)(
+                source,
+                -1,
+                &mut status,
+                *lib.r_nilvalue,
+            ));
+            let result = if status == ParseStatus::Ok && (lib.rf_xlength)(expressions) == 1 {
+                lookup_expression(lib, (lib.vector_elt)(expressions, 0))
+            } else {
+                None
+            };
+            (lib.rf_unprotect)(3);
+            result
+        })
+    }
+    .ok()??;
+    let name = |symbol| symbol_name(lib, symbol);
+    let package = |symbol| {
+        name(symbol).filter(|package| super::super::static_exports::is_package_name(package))
+    };
+    match parsed {
+        Lookup::Symbol(symbol) => {
+            let name = name(symbol)?;
+            // These symbols refer to variadic arguments, not ordinary names.
+            if name == "..."
+                || name.strip_prefix("..").is_some_and(|rest| {
+                    !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit())
+                })
+            {
+                return None;
+            }
+            Some(Lookup::Symbol(name))
+        }
+        Lookup::Exported {
+            package: pkg,
+            name: sym,
+        } => Some(Lookup::Exported {
+            package: package(pkg)?,
+            name: name(sym)?,
+        }),
+        Lookup::Internal {
+            package: pkg,
+            name: sym,
+        } => Some(Lookup::Internal {
+            package: package(pkg)?,
+            name: name(sym)?,
+        }),
+        Lookup::Member => Some(Lookup::Member),
+    }
+}
+
+/// Extract symbols from the supported expression shapes. The expression
+/// must be reachable from the protected parse result.
+unsafe fn lookup_expression(lib: &RLibrary, expression: SEXP) -> Option<Lookup<SEXP>> {
+    unsafe {
+        match (lib.rf_typeof)(expression) {
+            t if t == SexpType::SymSxp as i32 => return Some(Lookup::Symbol(expression)),
+            t if t == SexpType::LangSxp as i32 => {}
+            _ => return None,
+        }
+        let operator = (lib.car)(expression);
+        if (lib.rf_typeof)(operator) != SexpType::SymSxp as i32 {
             return None;
         }
-        return match rest.strip_prefix(':') {
-            Some(name) => is_syntactic_name(name).then_some(Lookup::Internal { package, name }),
-            None => is_syntactic_name(rest).then_some(Lookup::Exported {
-                package,
-                name: rest,
-            }),
-        };
+        let operator = CStr::from_ptr((lib.r_charsxp)((lib.printname)(operator))).to_bytes();
+        match operator {
+            b"$" | b"@" | b"[[" | b"[" => Some(Lookup::Member),
+            b"::" | b":::" if (lib.rf_length)(expression) == 3 => {
+                let args = (lib.cdr)(expression);
+                let package = namespace_operand(lib, (lib.car)(args))?;
+                let name = namespace_operand(lib, (lib.car)((lib.cdr)(args)))?;
+                if operator == b"::" {
+                    Some(Lookup::Exported { package, name })
+                } else {
+                    Some(Lookup::Internal { package, name })
+                }
+            }
+            _ => None,
+        }
     }
-    is_syntactic_name(candidate).then_some(Lookup::Symbol(candidate))
 }
 
-/// Whether R parses `name` as a single symbol: a letter or a dot not
-/// followed by a digit, then letters, digits, dots and underscores, and not
-/// a reserved word. Letters include non-ASCII ones, as in UTF-8 locales.
-fn is_syntactic_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if !(first.is_alphabetic() || first == '.') {
-        return false;
+/// Both symbols and string literals can appear on either side of `::`.
+unsafe fn namespace_operand(lib: &RLibrary, operand: SEXP) -> Option<SEXP> {
+    unsafe {
+        match (lib.rf_typeof)(operand) {
+            t if t == SexpType::SymSxp as i32 => Some(operand),
+            t if t == SexpType::StrSxp as i32 && (lib.rf_xlength)(operand) == 1 => {
+                Some((lib.rf_installtrchar)((lib.string_elt)(operand, 0)))
+            }
+            _ => None,
+        }
     }
-    if first == '.' && chars.clone().next().is_some_and(|c| c.is_ascii_digit()) {
-        return false;
-    }
-    chars.all(|c| c.is_alphanumeric() || c == '.' || c == '_') && !is_reserved(name)
 }
 
-fn is_reserved(name: &str) -> bool {
-    matches!(
-        name,
-        "if" | "else"
-            | "repeat"
-            | "while"
-            | "function"
-            | "for"
-            | "next"
-            | "break"
-            | "TRUE"
-            | "FALSE"
-            | "NULL"
-            | "Inf"
-            | "NaN"
-            | "NA"
-            | "NA_integer_"
-            | "NA_real_"
-            | "NA_character_"
-            | "NA_complex_"
-            | "in"
-            | "..."
-    ) || name
-        .strip_prefix("..")
-        .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()))
+/// Copy the name of an interned symbol before R reclaims the UTF-8 buffer.
+fn symbol_name(lib: &RLibrary, symbol: SEXP) -> Option<String> {
+    let mut name = Vec::new();
+    let out = &mut name as *mut Vec<u8>;
+    // SAFETY: the symbol is interned. The output stays outside the callback
+    // and is only accessed once the potentially fallible R call returns.
+    unsafe {
+        top_level_exec(move || {
+            let mark = (lib.vmaxget)();
+            let name = (lib.rf_translatecharutf8)((lib.printname)(symbol));
+            (*out).extend_from_slice(CStr::from_ptr(name).to_bytes());
+            (lib.vmaxset)(mark);
+        })
+    }
+    .ok()?;
+    String::from_utf8(name).ok()
 }
 
 /// The loaded namespaces seen during one batch of lookups.
@@ -117,12 +186,13 @@ impl Namespaces {
 ///
 /// # Safety
 /// Must be called on the R main thread with R initialized.
-pub(crate) unsafe fn is_function(lookup: Lookup<'_>, namespaces: &mut Namespaces) -> bool {
+pub(crate) unsafe fn is_function(lookup: &Lookup<String>, namespaces: &mut Namespaces) -> bool {
     let Ok(lib) = r_library() else {
         return false;
     };
     unsafe {
         match lookup {
+            Lookup::Member => false,
             Lookup::Symbol(name) => find(lib, *lib.r_globalenv, name, true),
             Lookup::Internal { package, name } => match namespaces.get(package) {
                 Some(Some(namespace)) => find(lib, namespace, name, false),

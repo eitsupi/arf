@@ -1,6 +1,29 @@
 use super::support::{DEFAULT_CONFIG, PROMPT, Terminal, run_case_with};
 use anyhow::Result;
 
+#[test]
+fn fuzzy_namespace_completion_adds_parentheses_to_quoted_operators() -> Result<()> {
+    let builder = Terminal::builder("fuzzy-namespace-quoted-operator")
+        .config(format!(
+            "{DEFAULT_CONFIG}[experimental.r_completion]\nfuzzy = true\n"
+        ))
+        .args(["--no-banner", "--no-auto-match"]);
+    run_case_with(builder, |terminal| {
+        terminal.wait_for_first_prompt()?;
+        terminal.write("base::")?;
+        terminal.key("Tab")?;
+        terminal.wait_for("quoted operator is offered as a function", |state, _| {
+            state
+                .text
+                .lines()
+                .any(|line| line.contains("base::`!`()") && line.ends_with("function"))
+        })?;
+        terminal.key("Escape")?;
+        terminal.key("Ctrl+u")?;
+        terminal.quit()
+    })
+}
+
 /// Fuzzy `pkg::` completion must offer lazy-loaded datasets, which
 /// `getNamespaceExports()` does not list, without adding parentheses.
 #[test]

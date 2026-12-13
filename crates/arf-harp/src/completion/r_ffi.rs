@@ -365,29 +365,35 @@ unsafe fn extract_single_string(sexp: SEXP) -> HarpResult<String> {
 ///
 /// # Note
 /// For performance, callers should limit the number of names checked.
-/// Checking ~50 names takes <1ms, but thousands can take 100+ms.
 pub fn check_if_functions(names: &[&str]) -> HarpResult<Vec<bool>> {
     let mut result = vec![false; names.len()];
     let mut in_r: Vec<(usize, &str)> = Vec::new();
-    let mut unloaded: std::collections::BTreeMap<&str, Vec<(usize, &str)>> =
+    let mut unloaded: std::collections::BTreeMap<String, Vec<(usize, String)>> =
         std::collections::BTreeMap::new();
     let mut namespaces = lookup::Namespaces::default();
+    if names.is_empty() {
+        return Ok(result);
+    }
+    let lib = r_library()?;
+    let suppress_parser_errors = super::SuppressStderrGuard::new();
     for (index, name) in names.iter().enumerate() {
-        match lookup::parse_lookup(name) {
-            Some(lookup::Lookup::Exported { package, name }) if namespaces.is_unloaded(package) => {
+        match lookup::parse_lookup(lib, name) {
+            Some(lookup::Lookup::Exported { package, name })
+                if namespaces.is_unloaded(&package) =>
+            {
                 unloaded.entry(package).or_default().push((index, name))
             }
+            Some(lookup::Lookup::Member) => in_r.push((index, name)),
             // SAFETY: completion runs on the R thread.
-            Some(found) => result[index] = unsafe { lookup::is_function(found, &mut namespaces) },
-            // Only member access can be a function that R must check.
-            None if name.contains(['$', '@', '[']) => in_r.push((index, name)),
+            Some(found) => result[index] = unsafe { lookup::is_function(&found, &mut namespaces) },
             None => {}
         }
     }
+    drop(suppress_parser_errors);
 
     for (package, entries) in unloaded {
-        let exports: Vec<&str> = entries.iter().map(|(_, export)| *export).collect();
-        let kinds = super::stored_functions::exported_function_kinds(package, &exports);
+        let exports: Vec<&str> = entries.iter().map(|(_, export)| export.as_str()).collect();
+        let kinds = super::stored_functions::exported_function_kinds(&package, &exports);
         for ((index, _), kind) in entries.iter().zip(kinds) {
             result[*index] = kind == super::stored_functions::FunctionKind::Function;
         }

@@ -41,7 +41,7 @@ fn install_fixture() -> tempfile::TempDir {
             dir.create(file.path(dir, "R"))
             saveRDS(list(), file.path(dir, "Meta", "package.rds"))
             ns <- readRDS(file.path(find.package("tools"), "Meta", "nsInfo.rds"))
-            ns$exports <- c(f = "f", g = "internal_f", prim_sum = "prim_sum",
+            ns$exports <- c(f = "f", g = "internal_f", "%op%" = "f", prim_sum = "prim_sum",
                             prim_quote = "prim_quote", value = "value",
                             nothing = "nothing", gen = "gen", shadow = "shadow",
                             compact = "compact",
@@ -140,10 +140,16 @@ fn check_if_functions_uses_stored_kinds_for_unloaded_namespaces() {
             assert_eq!(result, vec![true, true, false, false, false]);
             assert_eq!(r_evaluation_count(), before, "unloaded exports need no R");
 
-            let mixed = ["fixpkg::f", "base::print", "base::pi", "fixpkg::%op%"];
+            let mixed = [
+                "fixpkg::f",
+                "base::print",
+                "base::pi",
+                "fixpkg::%op%",
+                "fixpkg::`%op%`",
+            ];
             let before = r_evaluation_count();
             let result = check_if_functions(&mixed).expect("function check should succeed");
-            assert_eq!(result, vec![true, true, false, false]);
+            assert_eq!(result, vec![true, true, false, false, true]);
             assert_eq!(
                 r_evaluation_count(),
                 before,
@@ -231,6 +237,8 @@ fn check_if_functions_never_evaluates_names() {
                 r#"
                 .arf_forced <- 0L
                 arf_fun <- function() NULL
+                assign("arf::quoted", arf_fun)
+                assign("arf\\name", arf_fun)
                 arf_value <- 1L
                 delayedAssign("arf_promise", {
                     .arf_forced <<- .arf_forced + 1L
@@ -239,6 +247,10 @@ fn check_if_functions_never_evaluates_names() {
                 delayedAssign("arf_forced_promise", function() NULL)
                 invisible(arf_forced_promise)
                 makeActiveBinding("arf_active", function() {
+                    .arf_forced <<- .arf_forced + 1L
+                    function() NULL
+                }, globalenv())
+                makeActiveBinding("arf$quoted", function() {
                     .arf_forced <<- .arf_forced + 1L
                     function() NULL
                 }, globalenv())
@@ -266,6 +278,15 @@ fn check_if_functions_never_evaluates_names() {
                 ("arf_active", false),
                 ("nchar", false),
                 ("base::nchar", true),
+                ("base::`+`", true),
+                (r#"base::"+""#, true),
+                ("base:::`[`", true),
+                ("`arf::quoted`", true),
+                (r"`arf\\name`", true),
+                ("`arf$quoted`", false),
+                ("`arf_promise`", false),
+                ("base::`+`; arf_fun", false),
+                ("base::``", false),
                 ("paste", true),
                 ("arf_attached_fun", true),
                 ("arf_attached_promise", false),
