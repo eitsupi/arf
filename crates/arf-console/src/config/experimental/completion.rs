@@ -56,11 +56,11 @@ pub struct StaticCompletionConfig {
 
 /// Configuration for static `pkg::` candidates.
 ///
-/// When enabled, `pkg::` completion lists the package's declared exports
-/// and lazy-loaded datasets from its installed files instead of asking R,
-/// so the namespace is not loaded. Packages whose exports cannot be listed
-/// completely this way (export patterns, S4 exports, unreadable metadata)
-/// still use R. Function candidates of a package whose namespace is not
+/// When enabled, `pkg::` completion of a package that is not loaded lists
+/// its declared exports and lazy-loaded datasets from its installed files
+/// instead of asking R, so the namespace is not loaded. Loaded packages,
+/// and packages whose exports cannot be listed completely this way (export
+/// patterns, S4 exports, unreadable metadata), still use R. Function candidates of a package whose namespace is not
 /// loaded are offered without parentheses.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]

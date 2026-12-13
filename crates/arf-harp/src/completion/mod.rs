@@ -136,8 +136,9 @@ pub fn get_completions_with_policies(
 }
 
 /// Complete `pkg::partial` from installed metadata, formatted like R's
-/// completion (`pkg::name`, exports first). Returns `None` to use R, also
-/// when nothing matches, so R can still offer candidates.
+/// completion (`pkg::name`, exports first). Returns `None` to use R. The
+/// listing is complete, so no match is an empty result rather than a reason
+/// to ask R, which would load the namespace.
 fn static_export_candidates(
     line: &str,
     cursor_pos: usize,
@@ -153,7 +154,7 @@ fn static_export_candidates(
         .filter(|name| name.starts_with(request.partial.as_str()))
         .map(|name| format!("{}::{name}", request.package))
         .collect();
-    (!candidates.is_empty()).then_some(candidates)
+    Some(candidates)
 }
 
 /// Run the existing R completion oracle without the experimental static-first

@@ -3,9 +3,12 @@
 //! `pkg::name` resolves a package's exports and then its lazy data. This
 //! provider lists both from the installed files (`Meta/nsInfo.rds` and
 //! `data/Rdata.rdx`) without evaluating R, so completing `pkg::` neither
-//! loads the namespace nor evaluates any binding. It is used only when the
-//! declared exports are known to be complete; export patterns, S4 exports,
-//! and unreadable metadata fall back to R's completion.
+//! loads the namespace nor evaluates any binding. It is used only for a
+//! package whose namespace is known not to be loaded, and only when the
+//! declared exports are known to be complete; a loaded namespace (whose
+//! runtime exports R lists cheaply), an unknown load state, export
+//! patterns, S4 exports, and unreadable metadata fall back to R's
+//! completion.
 
 mod parse;
 #[cfg(test)]
@@ -73,14 +76,18 @@ impl NamespaceNames {
 pub struct Unavailable(pub String);
 
 /// List the names `package::` resolves, if the policy allows static
-/// candidates for it and its installed metadata is complete.
+/// candidates for it, its namespace is known not to be loaded, and its
+/// installed metadata is complete.
 ///
-/// Returns `None` when R's completion must be used instead.
+/// Returns `None` when R's completion must be used instead. Must be called
+/// on the R main thread, to read the namespace registry.
 pub fn namespace_names_with_policy(
     package: &str,
     policy: &StaticExportsPolicy,
 ) -> Option<NamespaceNames> {
-    if !policy.allows(package) {
+    if !policy.allows(package)
+        || crate::namespace_registry::namespace_is_loaded(package) != Some(false)
+    {
         return None;
     }
     namespace_names(package).ok()

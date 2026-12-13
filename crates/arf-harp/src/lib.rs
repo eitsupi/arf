@@ -14,6 +14,7 @@ pub mod help;
 pub mod help_bridge;
 pub mod json;
 pub mod lib_paths;
+pub mod namespace_registry;
 mod object;
 mod protect;
 mod r_string;

@@ -878,13 +878,15 @@ static formal completion. The configuration file is still named `arf.toml`.
 
 #### Static namespace completion
 
-When enabled, `pkg::` completion lists the package's exports and lazy-loaded
-datasets from its installed files instead of asking R, so completing
-`ggplot2::geom_` does not load ggplot2. Packages whose exports cannot be listed
-completely this way, such as those with export patterns or S4 class and method
-exports, and packages without readable metadata, still use R's completion.
-This applies to both prefix and fuzzy completion; `pkg:::` always uses R. It is
-disabled by default and independent of static formal completion.
+When enabled, `pkg::` completion of a package that is not loaded yet lists its
+exports and lazy-loaded datasets from its installed files instead of asking R,
+so completing `ggplot2::geom_` does not load ggplot2. Once the package is
+loaded, for example by `library(ggplot2)`, R's completion lists its exports as
+before. Packages whose exports cannot be listed completely from their files,
+such as those with export patterns or S4 class and method exports, and packages
+without readable metadata, also use R's completion. This applies to both prefix
+and fuzzy completion; `pkg:::` always uses R. It is disabled by default and
+independent of static formal completion.
 
 ```toml
 [experimental.r_completion.static.exports]

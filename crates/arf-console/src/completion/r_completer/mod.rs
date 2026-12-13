@@ -223,9 +223,13 @@ impl RCompleter {
             && let Some(ns_token) = parse_namespace_token(line, pos)
         {
             let input = &line[ns_token.start_pos..pos];
+            let namespace_loaded =
+                arf_harp::namespace_registry::namespace_is_loaded(&ns_token.package);
 
-            // Debounce: reuse cached results if same input at same position within window
-            if self.is_namespace_fuzzy_cache_hit(input, ns_token.start_pos) {
+            // Debounce: reuse cached results if same input at same position
+            // within window, and the namespace has not been loaded or
+            // unloaded since.
+            if self.is_namespace_fuzzy_cache_hit(input, ns_token.start_pos, namespace_loaded) {
                 return self
                     .namespace_fuzzy_cache
                     .as_ref()
@@ -241,6 +245,10 @@ impl RCompleter {
                 input: input.to_string(),
                 start_pos: ns_token.start_pos,
                 suggestions: suggestions.clone(),
+                // Completing may have loaded the namespace.
+                namespace_loaded: arf_harp::namespace_registry::namespace_is_loaded(
+                    &ns_token.package,
+                ),
                 timestamp: Instant::now(),
             });
 

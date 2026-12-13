@@ -4,7 +4,7 @@
 
 ### Added
 
-- **Experimental:** `[experimental.r_completion.static.exports]` lists `pkg::` completions from installed package metadata, including lazy-loaded datasets, without loading the namespace.
+- **Experimental:** `[experimental.r_completion.static.exports]` lists `pkg::` completions for packages that are not loaded yet from installed package metadata, including lazy-loaded datasets, without loading the namespace.
 
 ### Changed
 

@@ -91,7 +91,20 @@ pub(super) struct NamespaceExportCache {
     pub(super) exports: Vec<String>,
     /// Names in `exports` that are only lazy-loaded datasets.
     pub(super) lazydata_only: HashSet<String>,
+    /// Whether the namespace was loaded once the names were listed (`None`
+    /// when unknown). Names listed from installed files for a namespace
+    /// that is not loaded can differ from the runtime exports, and a
+    /// runtime listing would load an unloaded namespace again, so the entry
+    /// is stale once this changes.
+    pub(super) namespace_loaded: Option<bool>,
     pub(super) timestamp: Instant,
+}
+
+impl NamespaceExportCache {
+    /// Whether the entry can still be used, given the current load state.
+    pub(super) fn is_fresh(&self, ttl: Duration, namespace_loaded: Option<bool>) -> bool {
+        self.timestamp.elapsed() < ttl && self.namespace_loaded == namespace_loaded
+    }
 }
 
 /// Append lazy-loaded dataset names to the exports.
@@ -142,6 +155,9 @@ pub(super) struct NamespaceFuzzyCache {
     pub(super) start_pos: usize,
     /// Cached suggestions.
     pub(super) suggestions: Vec<Suggestion>,
+    /// Whether the package's namespace was loaded when the suggestions were
+    /// made (`None` when unknown); see [`NamespaceExportCache`].
+    pub(super) namespace_loaded: Option<bool>,
     /// When the cache was created.
     pub(super) timestamp: Instant,
 }
@@ -159,11 +175,19 @@ impl RCompleter {
         }
     }
 
-    /// Check whether the namespace fuzzy cache has a valid hit for the given input and position.
-    pub(super) fn is_namespace_fuzzy_cache_hit(&self, input: &str, start_pos: usize) -> bool {
+    /// Check whether the namespace fuzzy cache has a valid hit for the given
+    /// input and position, with the package's namespace in the same load
+    /// state.
+    pub(super) fn is_namespace_fuzzy_cache_hit(
+        &self,
+        input: &str,
+        start_pos: usize,
+        namespace_loaded: Option<bool>,
+    ) -> bool {
         if let Some(cache) = &self.namespace_fuzzy_cache {
             cache.input == input
                 && cache.start_pos == start_pos
+                && cache.namespace_loaded == namespace_loaded
                 && cache.timestamp.elapsed() < Duration::from_millis(self.debounce_ms)
         } else {
             false
@@ -183,6 +207,7 @@ impl RCompleter {
         triple_colon: bool,
         exports: Vec<String>,
         lazydata_only: HashSet<String>,
+        namespace_loaded: Option<bool>,
     ) {
         let cache_key = Self::namespace_cache_key(pkg, triple_colon);
 
@@ -205,6 +230,7 @@ impl RCompleter {
             NamespaceExportCache {
                 exports,
                 lazydata_only,
+                namespace_loaded,
                 timestamp: Instant::now(),
             },
         );
@@ -214,18 +240,23 @@ impl RCompleter {
     ///
     /// Cache key includes `::` vs `:::` distinction since they return
     /// different sets of names (exported-only vs all namespace objects).
+    ///
+    /// An entry is refetched once the namespace's load state differs from
+    /// when it was listed, for example after `library(pkg)`.
     fn ensure_namespace_cached(&mut self, pkg: &str, triple_colon: bool) {
         let cache_key = Self::namespace_cache_key(pkg, triple_colon);
+        let namespace_loaded = arf_harp::namespace_registry::namespace_is_loaded(pkg);
 
         // Check cache
         if let Some(entry) = self.namespace_cache.get(&cache_key)
-            && entry.timestamp.elapsed() < Self::NAMESPACE_CACHE_DURATION
+            && entry.is_fresh(Self::NAMESPACE_CACHE_DURATION, namespace_loaded)
         {
             return;
         }
 
         // `pkg::` names from installed metadata, without loading the
-        // namespace, when the policy allows and the metadata is complete.
+        // namespace, when the policy allows, the namespace is not loaded,
+        // and the metadata is complete.
         if !triple_colon
             && let Some(names) =
                 arf_harp::completion::namespace_names_with_policy(pkg, &self.static_exports)
@@ -233,7 +264,7 @@ impl RCompleter {
             let lazydata_only = names.lazydata_only.iter().cloned().collect();
             let mut exports = names.exports;
             exports.extend(names.lazydata_only);
-            self.store_namespace_exports(pkg, triple_colon, exports, lazydata_only);
+            self.store_namespace_exports(pkg, triple_colon, exports, lazydata_only, Some(false));
             return;
         }
 
@@ -250,7 +281,9 @@ impl RCompleter {
             merge_lazydata(exports, lazydata)
         };
 
-        self.store_namespace_exports(pkg, triple_colon, exports, lazydata_only);
+        // Listing through R loads the namespace.
+        let namespace_loaded = arf_harp::namespace_registry::namespace_is_loaded(pkg);
+        self.store_namespace_exports(pkg, triple_colon, exports, lazydata_only, namespace_loaded);
     }
 
     /// Complete `pkg::partial` using fuzzy matching against namespace exports.
