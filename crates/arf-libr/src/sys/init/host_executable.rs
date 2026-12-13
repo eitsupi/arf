@@ -112,9 +112,11 @@ mod tests {
     #[test]
     fn unc_and_verbatim_prefixes_count_like_r() {
         // R strips at every backslash, including those of the prefix, so
-        // these paths work with R even though the executable sits directly
-        // in a share or drive root. Interpreting the prefix as a single path
-        // component would reject them.
+        // these paths have enough separators for R's check even though the
+        // executable sits directly in a share or drive root. Whether R then
+        // initializes from such a location is outside this check.
+        // Interpreting the prefix as a single path component would reject
+        // them.
         for path in [
             r"\\server\share\arf.exe",
             r"\\?\C:\arf.exe",
