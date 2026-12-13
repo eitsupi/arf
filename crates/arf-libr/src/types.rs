@@ -102,6 +102,33 @@ pub enum SexpType {
     S4Sxp = 25,
 }
 
+/// R's `R_BindingType_t` (R 4.6.0 and later), returned by `R_GetBindingType`.
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BindingType {
+    Unbound = 0,
+    Value = 1,
+    Missing = 2,
+    Delayed = 3,
+    Forced = 4,
+    Active = 5,
+}
+
+impl BindingType {
+    /// Convert a raw `R_BindingType_t` value.
+    pub fn from_raw(value: c_int) -> Option<Self> {
+        match value {
+            0 => Some(Self::Unbound),
+            1 => Some(Self::Value),
+            2 => Some(Self::Missing),
+            3 => Some(Self::Delayed),
+            4 => Some(Self::Forced),
+            5 => Some(Self::Active),
+            _ => None,
+        }
+    }
+}
+
 /// R's `cetype_t` encoding tag for a CHARSXP: native encoding.
 pub const CE_NATIVE: c_int = 0;
 /// R's `cetype_t` encoding tag for a CHARSXP: UTF-8.

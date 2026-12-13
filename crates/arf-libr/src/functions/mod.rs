@@ -78,6 +78,14 @@ pub struct RLibrary {
 
     // Symbol installation
     pub rf_install: unsafe extern "C" fn(*const c_char) -> SEXP,
+    /// `Rf_installTrChar`: install the symbol for a CHARSXP, translating it
+    /// to the native encoding as R does for names given as strings.
+    pub rf_installtrchar: unsafe extern "C" fn(SEXP) -> SEXP,
+    /// `PRINTNAME`: the CHARSXP naming a symbol.
+    pub printname: unsafe extern "C" fn(SEXP) -> SEXP,
+    /// `R_BytecodeExpr`: the expression a byte-code object was compiled
+    /// from; any other object is returned unchanged.
+    pub r_bytecode_expr: unsafe extern "C" fn(SEXP) -> SEXP,
 
     // List construction
     pub rf_lcons: unsafe extern "C" fn(SEXP, SEXP) -> SEXP,
@@ -124,6 +132,27 @@ pub struct RLibrary {
     pub rf_findvar_in_frame: unsafe extern "C" fn(SEXP, SEXP) -> SEXP,
     /// Available since R 4.2.0; used to inspect bindings without evaluating active bindings.
     pub r_exists_var_in_frame: Option<unsafe extern "C" fn(SEXP, SEXP) -> Rboolean>,
+    /// `R_lsInternal3(env, all, sorted)` lists a frame's names without
+    /// evaluating bindings. Used to test existence before R 4.2.0.
+    pub r_ls_internal3: unsafe extern "C" fn(SEXP, Rboolean, Rboolean) -> SEXP,
+    /// `R_MissingArg`, the value of a missing function argument binding.
+    pub r_missingarg: *mut SEXP,
+    /// Available since R 4.6.0: classify a binding without evaluating it.
+    /// Returns an `R_BindingType_t` value (see [`crate::BindingType`]).
+    pub r_get_binding_type: Option<unsafe extern "C" fn(SEXP, SEXP) -> c_int>,
+    /// Available since R 4.6.0: the expression of an unforced promise binding.
+    pub r_delayed_binding_expression: Option<unsafe extern "C" fn(SEXP, SEXP) -> SEXP>,
+    /// Available since R 4.6.0: the environment of an unforced promise binding.
+    pub r_delayed_binding_environment: Option<unsafe extern "C" fn(SEXP, SEXP) -> SEXP>,
+    /// Available since R 4.5.0: `R_getVar(sym, env, inherits)` returns a
+    /// binding's value, forcing promises and calling active bindings.
+    pub r_get_var: Option<unsafe extern "C" fn(SEXP, SEXP, Rboolean) -> SEXP>,
+    /// Promise accessors. They are not part of R's API (R 4.6.0 removed
+    /// `PRVALUE` from the headers) but are still exported; they are used only
+    /// where `R_GetBindingType` is unavailable.
+    pub prvalue: Option<unsafe extern "C" fn(SEXP) -> SEXP>,
+    pub prcode: Option<unsafe extern "C" fn(SEXP) -> SEXP>,
+    pub prenv: Option<unsafe extern "C" fn(SEXP) -> SEXP>,
     /// R_BindingIsActive and R_BindingIsLocked take the symbol before the environment.
     pub r_binding_is_active: unsafe extern "C" fn(SEXP, SEXP) -> Rboolean,
     pub r_binding_is_locked: unsafe extern "C" fn(SEXP, SEXP) -> Rboolean,
@@ -240,6 +269,16 @@ unsafe impl Send for RLibrary {}
 unsafe impl Sync for RLibrary {}
 
 impl RLibrary {
+    /// Look up an optional symbol of the loaded R library, such as an entry
+    /// point outside R's API that only tests need.
+    ///
+    /// # Safety
+    /// `T` must match the symbol's type: a function pointer type for a
+    /// function, or a pointer to the variable's type for a variable.
+    pub unsafe fn optional_symbol<T: Copy>(&self, name: &[u8]) -> Option<T> {
+        unsafe { self._library.get::<T>(name).ok().map(|symbol| *symbol) }
+    }
+
     /// Load the R library from the given path.
     ///
     /// On Unix, the library is loaded with RTLD_GLOBAL so that R packages
@@ -353,6 +392,9 @@ impl RLibrary {
 
             // Load symbol installation
             load_symbol!(rf_install, b"Rf_install\0");
+            load_symbol!(rf_installtrchar, b"Rf_installTrChar\0");
+            load_symbol!(printname, b"PRINTNAME\0");
+            load_symbol!(r_bytecode_expr, b"R_BytecodeExpr\0");
 
             // Load list construction
             load_symbol!(rf_lcons, b"Rf_lcons\0");
@@ -397,6 +439,36 @@ impl RLibrary {
                 .map(|symbol| *symbol);
             load_symbol!(r_binding_is_active, b"R_BindingIsActive\0");
             load_symbol!(r_binding_is_locked, b"R_BindingIsLocked\0");
+            load_symbol!(r_ls_internal3, b"R_lsInternal3\0");
+            load_ptr!(r_missingarg, b"R_MissingArg\0", SEXP);
+            let r_get_binding_type = library
+                .get::<unsafe extern "C" fn(SEXP, SEXP) -> c_int>(b"R_GetBindingType\0")
+                .ok()
+                .map(|symbol| *symbol);
+            let r_delayed_binding_expression = library
+                .get::<unsafe extern "C" fn(SEXP, SEXP) -> SEXP>(b"R_DelayedBindingExpression\0")
+                .ok()
+                .map(|symbol| *symbol);
+            let r_delayed_binding_environment = library
+                .get::<unsafe extern "C" fn(SEXP, SEXP) -> SEXP>(b"R_DelayedBindingEnvironment\0")
+                .ok()
+                .map(|symbol| *symbol);
+            let r_get_var = library
+                .get::<unsafe extern "C" fn(SEXP, SEXP, Rboolean) -> SEXP>(b"R_getVar\0")
+                .ok()
+                .map(|symbol| *symbol);
+            let prvalue = library
+                .get::<unsafe extern "C" fn(SEXP) -> SEXP>(b"PRVALUE\0")
+                .ok()
+                .map(|symbol| *symbol);
+            let prcode = library
+                .get::<unsafe extern "C" fn(SEXP) -> SEXP>(b"PRCODE\0")
+                .ok()
+                .map(|symbol| *symbol);
+            let prenv = library
+                .get::<unsafe extern "C" fn(SEXP) -> SEXP>(b"PRENV\0")
+                .ok()
+                .map(|symbol| *symbol);
             load_symbol!(rf_definevar, b"Rf_defineVar\0");
             load_symbol!(rf_scalarlogical, b"Rf_ScalarLogical\0");
             load_symbol!(rf_scalarinteger, b"Rf_ScalarInteger\0");
@@ -670,6 +742,9 @@ impl RLibrary {
                 rf_isstring,
                 rf_printvalue,
                 rf_install,
+                rf_installtrchar,
+                printname,
+                r_bytecode_expr,
                 rf_lcons,
                 rf_cons,
                 car,
@@ -692,6 +767,15 @@ impl RLibrary {
                 rf_findvar,
                 rf_findvar_in_frame,
                 r_exists_var_in_frame,
+                r_ls_internal3,
+                r_missingarg,
+                r_get_binding_type,
+                r_delayed_binding_expression,
+                r_delayed_binding_environment,
+                r_get_var,
+                prvalue,
+                prcode,
+                prenv,
                 r_binding_is_active,
                 r_binding_is_locked,
                 rf_definevar,
