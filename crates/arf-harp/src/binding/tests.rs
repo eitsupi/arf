@@ -168,9 +168,6 @@ fn inspect_binding_rejects_names_r_cannot_install() {
             let longest = "a".repeat(MAX_NAME_BYTES);
             let too_long = "a".repeat(MAX_NAME_BYTES + 1);
             let too_many_chars = "é".repeat(MAX_NAME_BYTES + 1);
-            // More than the limit in UTF-8 bytes but not in characters: it
-            // fits in a single-byte encoding, so only R can reject it.
-            let too_many_utf8_bytes = "é".repeat(MAX_NAME_BYTES / 2 + 1);
             unsafe {
                 for strategy in strategies(lib) {
                     let inspect =
@@ -187,11 +184,84 @@ fn inspect_binding_rejects_names_r_cannot_install() {
                         BindingState::Unbound,
                         "{strategy:?}"
                     );
-                    assert!(
-                        matches!(inspect(&too_many_utf8_bytes), Err(HarpError::RError(_))),
-                        "{strategy:?}: R must decide on a name that may shrink"
-                    );
                 }
+            }
+            eval_string("invisible(NULL)").expect("R must still be usable");
+        },
+    );
+}
+
+/// The native encoding of R's current locale, as far as these tests care.
+#[derive(Debug, PartialEq, Eq)]
+enum NativeEncoding {
+    Utf8,
+    Latin1,
+    Other,
+}
+
+fn native_encoding() -> NativeEncoding {
+    let value = eval_string(
+        r#"invisible(if (l10n_info()[["UTF-8"]]) 1L
+            else if (isTRUE(l10n_info()[["Latin-1"]])) 2L else 3L)"#,
+    )
+    .expect("l10n_info should succeed");
+    let lib = r_library().unwrap();
+    match unsafe { scalar_integer(lib, value.sexp()) } {
+        1 => NativeEncoding::Utf8,
+        2 => NativeEncoding::Latin1,
+        _ => NativeEncoding::Other,
+    }
+}
+
+/// A name of more than the limit in UTF-8 bytes but not in characters is
+/// left to R: it is too long in UTF-8 but fits in Latin-1.
+#[test]
+fn inspect_binding_leaves_converted_name_length_to_r() {
+    with_r_in_subprocess(
+        concat!(
+            module_path!(),
+            "::inspect_binding_leaves_converted_name_length_to_r"
+        ),
+        || {
+            let lib = r_library().unwrap();
+            let name = "é".repeat(MAX_NAME_BYTES / 2 + 1);
+            let check = |encoding: &NativeEncoding| unsafe {
+                for strategy in strategies(lib) {
+                    let result = inspect_binding_with(lib, *lib.r_globalenv, &name, strategy);
+                    match encoding {
+                        NativeEncoding::Utf8 => assert!(
+                            matches!(result, Err(HarpError::RError(_))),
+                            "{strategy:?}: R must reject the name in UTF-8: {result:?}"
+                        ),
+                        NativeEncoding::Latin1 => assert_eq!(
+                            result.unwrap(),
+                            BindingState::Unbound,
+                            "{strategy:?}: the name fits in Latin-1"
+                        ),
+                        NativeEncoding::Other => {}
+                    }
+                }
+            };
+
+            let encoding = native_encoding();
+            eprintln!("initial native encoding: {encoding:?}");
+            check(&encoding);
+
+            // Also check a shrinking conversion where a Latin-1 locale exists.
+            eval_string(
+                r#"
+                for (locale in c("en_US.ISO-8859-1", "en_US.iso88591", "de_DE.ISO-8859-1",
+                                 "English_United States.1252")) {
+                    if (nzchar(suppressWarnings(Sys.setlocale("LC_CTYPE", locale)))) break
+                }
+                invisible(NULL)
+                "#,
+            )
+            .expect("locale switch attempt should succeed");
+            let encoding = native_encoding();
+            eprintln!("native encoding after trying Latin-1: {encoding:?}");
+            if encoding == NativeEncoding::Latin1 {
+                check(&encoding);
             }
             eval_string("invisible(NULL)").expect("R must still be usable");
         },
