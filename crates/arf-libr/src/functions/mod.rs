@@ -269,6 +269,16 @@ unsafe impl Send for RLibrary {}
 unsafe impl Sync for RLibrary {}
 
 impl RLibrary {
+    /// Look up an optional symbol of the loaded R library, such as an entry
+    /// point outside R's API that only tests need.
+    ///
+    /// # Safety
+    /// `T` must match the symbol's type: a function pointer type for a
+    /// function, or a pointer to the variable's type for a variable.
+    pub unsafe fn optional_symbol<T: Copy>(&self, name: &[u8]) -> Option<T> {
+        unsafe { self._library.get::<T>(name).ok().map(|symbol| *symbol) }
+    }
+
     /// Load the R library from the given path.
     ///
     /// On Unix, the library is loaded with RTLD_GLOBAL so that R packages

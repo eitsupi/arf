@@ -16,7 +16,10 @@
 //! to the innermost promise: it is [`BindingState::Forced`] when that
 //! promise has a value, and otherwise [`BindingState::Delayed`] with the
 //! innermost expression and environment. Byte-compiled promise code is
-//! reported as the expression it was compiled from.
+//! reported as the expression it was compiled from. A chain that loops back
+//! on itself, which R never creates but `SET_PRCODE` can, is
+//! [`BindingState::Unknown`] before R 4.6.0; `R_GetBindingType` raises an R
+//! error for it, which is returned as an error.
 
 use crate::error::{HarpError, HarpResult};
 use crate::ffi::top_level_exec;
@@ -254,9 +257,15 @@ unsafe fn inspect_with_frame(
         };
         // Follow promises whose code is another promise. Forcing the outer
         // promise would only read the inner one, so the first value found
-        // is the binding's value.
+        // is the binding's value. R never creates a cycle, but code using
+        // `SET_PRCODE` can, and R would then fail to force the promise.
         let mut promise = value;
+        let mut visited = Vec::new();
         loop {
+            if visited.contains(&promise) {
+                return BindingState::Unknown;
+            }
+            visited.push(promise);
             let forced = prvalue(promise);
             if forced != *lib.r_unboundvalue {
                 return BindingState::Forced(forced);

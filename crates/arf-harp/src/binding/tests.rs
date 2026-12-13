@@ -268,85 +268,144 @@ fn inspect_binding_leaves_converted_name_length_to_r() {
     );
 }
 
-/// Non-ASCII names match what R binds for the same string, also when the
-/// string R used was not UTF-8.
+/// What R finds for each of `.arf_names` when looked up by its UTF-8
+/// spelling, as recorded by [`BIND_NAMES`]: `Some(position)` for a value,
+/// `None` for no binding, and `Err(())` when R cannot convert the name.
+fn r_lookups() -> Vec<Result<Option<i32>, ()>> {
+    let value = eval_string("invisible(.arf_found)").expect(".arf_found should exist");
+    let lib = r_library().unwrap();
+    unsafe {
+        (0..(lib.rf_xlength)(value.sexp()))
+            .map(|i| match *(lib.integer)(value.sexp()).offset(i) {
+                -1 => Err(()),
+                0 => Ok(None),
+                position => Ok(Some(position)),
+            })
+            .collect()
+    }
+}
+
+/// Bind each of `.arf_names` to its position in `.arf_env` where R can,
+/// then record in `.arf_found` what `get0()` finds for its UTF-8 spelling
+/// (-1 for an R error), which is what inspecting that name must report.
+/// The R source is ASCII with `\u` escapes, so the strings are UTF-8 (or
+/// explicitly Latin-1) whatever the native encoding.
+const BIND_NAMES: &str = r#"
+    .arf_env <- new.env()
+    for (i in seq_along(.arf_names)) {
+        try(suppressWarnings(assign(.arf_names[[i]], i, envir = .arf_env)), silent = TRUE)
+    }
+    .arf_found <- vapply(.arf_names, function(name) {
+        tryCatch(
+            suppressWarnings(get0(enc2utf8(name), envir = .arf_env, inherits = FALSE,
+                                  ifnotfound = 0L)),
+            error = function(e) -1L
+        )
+    }, integer(1), USE.NAMES = FALSE)
+    invisible(NULL)
+"#;
+
+/// Inspection of each of `names` (the UTF-8 spellings of `.arf_names`)
+/// agrees with R's lookup of the same string.
+unsafe fn assert_matches_r(lib: &RLibrary, names: &[&str]) {
+    let expected = r_lookups();
+    assert_eq!(expected.len(), names.len());
+    unsafe {
+        let env = global(lib, ".arf_env");
+        for strategy in strategies(lib) {
+            for (name, expected) in names.iter().zip(&expected) {
+                let result = inspect_binding_with(lib, env, name, strategy);
+                match (expected, result) {
+                    (Ok(Some(position)), Ok(BindingState::Value(value))) => {
+                        assert_eq!(scalar_integer(lib, value), *position, "{name}")
+                    }
+                    (Ok(None), Ok(BindingState::Unbound)) => {}
+                    (Err(()), Err(HarpError::RError(_))) => {}
+                    (expected, result) => {
+                        panic!("{strategy:?}: {name}: R found {expected:?}, inspection {result:?}")
+                    }
+                }
+            }
+            assert_eq!(
+                inspect_binding_with(lib, env, "ete", strategy).unwrap(),
+                BindingState::Unbound
+            );
+        }
+    }
+}
+
+/// Non-ASCII names match what R finds for the same string, also when the
+/// binding was made from a Latin-1 string. Names the native encoding cannot
+/// represent (such as CJK on Windows with a single-byte code page) are
+/// treated as R treats them.
 #[test]
 fn inspect_binding_matches_non_ascii_names() {
     with_r_in_subprocess(
         concat!(module_path!(), "::inspect_binding_matches_non_ascii_names"),
         || {
-            eval_string(
-                r#"
-                .arf_env <- new.env()
-                assign("été", 1L, envir = .arf_env)
-                assign("日本", 2L, envir = .arf_env)
-                assign(iconv("naïve", "UTF-8", "latin1"), 3L, envir = .arf_env)
-                invisible(NULL)
-                "#,
-            )
+            eval_string(&format!(
+                r#".arf_names <- c("\u00e9t\u00e9", "\u65e5\u672c",
+                    iconv("na\u00efve", "UTF-8", "latin1")){BIND_NAMES}"#
+            ))
             .expect("fixture setup should succeed");
             let lib = r_library().unwrap();
-            unsafe {
-                let env = global(lib, ".arf_env");
-                for strategy in strategies(lib) {
-                    for (name, expected) in [("été", 1), ("日本", 2), ("naïve", 3)] {
-                        match inspect_binding_with(lib, env, name, strategy).unwrap() {
-                            BindingState::Value(value) => {
-                                assert_eq!(scalar_integer(lib, value), expected)
-                            }
-                            other => panic!("{strategy:?}: {name}: {other:?}"),
-                        }
-                    }
-                    assert_eq!(
-                        inspect_binding_with(lib, env, "ete", strategy).unwrap(),
-                        BindingState::Unbound
-                    );
-                }
+            // Where the native encoding is UTF-8 or Latin-1, the Latin-1
+            // names are found whichever encoding R was given them in.
+            if matches!(
+                native_encoding(),
+                NativeEncoding::Utf8 | NativeEncoding::Latin1
+            ) {
+                let found = r_lookups();
+                assert_eq!(found[0], Ok(Some(1)));
+                assert_eq!(found[2], Ok(Some(3)));
             }
+            unsafe { assert_matches_r(lib, &["été", "日本", "naïve"]) };
         },
     );
 }
 
-/// In a locale that cannot represent a name, R binds it under its
-/// `<U+XXXX>` escaped native form, and inspection finds the same binding.
-/// A name that becomes too long once escaped is an R error, returned as
-/// `Err` instead of unwinding through Rust.
+/// In the C locale, inspection finds the binding R created for a non-ASCII
+/// name. On Unix R binds it under its `<U+XXXX>` escaped form, and a name
+/// that becomes too long once escaped is an R error, returned as `Err`
+/// instead of unwinding through Rust.
 #[test]
-fn inspect_binding_converts_names_in_non_utf8_locale() {
+fn inspect_binding_converts_names_in_c_locale() {
     with_r_in_subprocess(
         concat!(
             module_path!(),
-            "::inspect_binding_converts_names_in_non_utf8_locale"
+            "::inspect_binding_converts_names_in_c_locale"
         ),
         || {
-            eval_string(
-                r#"
-                invisible(Sys.setlocale("LC_CTYPE", "C"))
-                if (l10n_info()[["UTF-8"]]) stop("expected a non-UTF-8 locale")
-                .arf_env <- new.env()
-                assign("été", 1L, envir = .arf_env)
-                if (!identical(ls(.arf_env), "<U+00E9>t<U+00E9>")) stop("unexpected native name")
-                invisible(NULL)
-                "#,
-            )
+            eval_string(&format!(
+                r#"invisible(Sys.setlocale("LC_CTYPE", "C"))
+                .arf_names <- "\u00e9t\u00e9"{BIND_NAMES}"#
+            ))
             .expect("fixture setup should succeed");
             let lib = r_library().unwrap();
-            // 2 bytes in UTF-8, 8 bytes once escaped.
-            let expands = "é".repeat(MAX_NAME_BYTES / 4);
-            unsafe {
-                let env = global(lib, ".arf_env");
-                for strategy in strategies(lib) {
-                    match inspect_binding_with(lib, env, "été", strategy).unwrap() {
-                        BindingState::Value(value) => assert_eq!(scalar_integer(lib, value), 1),
-                        other => panic!("{strategy:?}: {other:?}"),
+            unsafe { assert_matches_r(lib, &["été"]) };
+
+            if cfg!(unix) {
+                eval_string(
+                    r#"
+                    if (l10n_info()[["UTF-8"]]) stop("expected a non-UTF-8 locale")
+                    if (!identical(ls(.arf_env), "<U+00E9>t<U+00E9>")) stop("unexpected native name")
+                    invisible(NULL)
+                    "#,
+                )
+                .expect("R escapes the name in the C locale");
+                // 2 bytes in UTF-8, 8 bytes once escaped.
+                let expands = "é".repeat(MAX_NAME_BYTES / 4);
+                unsafe {
+                    let env = global(lib, ".arf_env");
+                    for strategy in strategies(lib) {
+                        assert!(
+                            matches!(
+                                inspect_binding_with(lib, env, &expands, strategy),
+                                Err(HarpError::RError(_))
+                            ),
+                            "{strategy:?}: an over-long converted name must be an error"
+                        );
                     }
-                    assert!(
-                        matches!(
-                            inspect_binding_with(lib, env, &expands, strategy),
-                            Err(HarpError::RError(_))
-                        ),
-                        "{strategy:?}: an over-long converted name must be an error"
-                    );
                 }
             }
             eval_string("invisible(NULL)").expect("R must still be usable");
@@ -354,7 +413,6 @@ fn inspect_binding_converts_names_in_non_utf8_locale() {
     );
 }
 
-/// Every strategy reports promise chains (created by `...`) and
 /// byte-compiled promise code the same way as `R_GetBindingType` and
 /// `R_DelayedBindingExpression`: the innermost promise decides, and
 /// expressions are never byte code.
@@ -414,6 +472,55 @@ fn inspect_binding_follows_promise_chains_and_byte_code() {
                 "#,
             )
             .expect("inspection must not evaluate promises");
+        },
+    );
+}
+
+/// A promise chain that loops back on itself (which only code calling
+/// `SET_PRCODE` can create, and which R cannot force) never hangs
+/// inspection. The frame-based strategy reports it as unknown; R 4.6's
+/// `R_GetBindingType` raises an R error, returned as `Err`.
+#[test]
+fn inspect_binding_survives_promise_cycles() {
+    with_r_in_subprocess(
+        concat!(module_path!(), "::inspect_binding_survives_promise_cycles"),
+        || {
+            eval_string(
+                r#"
+                frame <- function(x) environment()
+                pass <- function(...) frame(...)
+                .arf_cycle <- pass(1 + 2)
+                invisible(NULL)
+                "#,
+            )
+            .expect("fixture setup should succeed");
+            let lib = r_library().unwrap();
+            unsafe {
+                let set_prcode: unsafe extern "C" fn(SEXP, SEXP) = lib
+                    .optional_symbol(b"SET_PRCODE\0")
+                    .expect("SET_PRCODE is exported by every supported R");
+                let prcode = lib.prcode.expect("PRCODE is exported by every supported R");
+                let env = global(lib, ".arf_cycle");
+                let x = CString::new("x").unwrap();
+                let outer = (lib.rf_findvar_in_frame)(env, (lib.rf_install)(x.as_ptr()));
+                let inner = prcode(outer);
+                assert_eq!((lib.rf_typeof)(inner), SexpType::PromSxp as i32);
+                set_prcode(inner, outer);
+
+                for strategy in strategies(lib) {
+                    let result = inspect_binding_with(lib, env, "x", strategy);
+                    match strategy {
+                        Strategy::Frame { .. } => {
+                            assert_eq!(result.unwrap(), BindingState::Unknown, "{strategy:?}")
+                        }
+                        Strategy::BindingType => assert!(
+                            matches!(result, Err(HarpError::RError(_))),
+                            "{strategy:?}: {result:?}"
+                        ),
+                    }
+                }
+            }
+            eval_string("invisible(NULL)").expect("R must still be usable");
         },
     );
 }
