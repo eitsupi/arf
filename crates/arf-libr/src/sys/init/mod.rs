@@ -80,8 +80,10 @@ unsafe fn initialize_r_with_args_for_tests(r_args: &[&str]) -> RResult<()> {
 unsafe fn initialize_r_with_args_impl(r_args: &[&str], disable_cstack_check: bool) -> RResult<()> {
     // R on Windows terminates the whole process when it cannot derive its
     // home from the executable path. Fail before loading R instead.
+    // TEMPORARY: the result is ignored to confirm that the Windows CI test
+    // fails without the check. This commit is reverted right after CI runs.
     #[cfg(windows)]
-    host_executable::check_current_executable()?;
+    let _ = host_executable::check_current_executable();
 
     // Enable color output for R packages (cli, crayon, etc.)
     // Embedded R doesn't have a TTY, so we force color output via environment variables.
