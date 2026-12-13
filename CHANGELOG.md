@@ -2,11 +2,7 @@
 
 ## [Unreleased]
 
-### Fixed
-
-- On Windows, arf now exits with an error suggesting a deeper location when `arf.exe` is too close to the drive root (e.g. `D:\arf\arf.exe`), instead of R showing an "Installation problem" dialog (#558, #559).
-
-## [0.7.3-rc.2] - 2026-12-13
+## [0.7.3] - 2026-12-14
 
 ### Added
 
@@ -30,6 +26,7 @@
 - On Windows, loading rgl no longer causes the prompt and other stderr output to disappear in prebuilt binaries (#536, #543).
 - If arf finds the R shared library but cannot load it, the startup error now includes the library path and the system loader's message (#542, #545).
 - Tab completion no longer creates or overwrites global objects such as `length` when a candidate is a replacement function such as `length<-.difftime` (#550).
+- On Windows, arf now exits with an error suggesting a deeper location when `arf.exe` is too close to the drive root (e.g. `D:\arf\arf.exe`), instead of R showing an "Installation problem" dialog (#558, #559).
 - **Experimental:** Fuzzy `pkg::` completion now offers lazy-loaded datasets such as `datasets::mtcars` (#549).
 
 ## [0.7.2] - 2026-11-20
