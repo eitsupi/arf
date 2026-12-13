@@ -7,8 +7,8 @@
 
 use super::static_formals::{StaticFormalsResult, lookup_with_policy, production_candidates};
 use super::{
-    StaticFormalsMode, StaticFormalsPolicy, check_if_functions, get_completions_with_policy,
-    get_r_completions, get_token,
+    CandidateOrigin, StaticFormalsMode, StaticFormalsPolicy, check_if_functions,
+    get_completions_with_policy, get_r_completions, get_token,
 };
 use crate::ffi::r_evaluation_count;
 use crate::lib_paths;
@@ -89,12 +89,16 @@ fn experimental_static_first_hit_and_fallback() {
             let actual = get_completions_with_policy(line, line.len(), 1_000, &policy)
                 .expect("completion should succeed");
             let after_completion = r_evaluation_count();
-            let _ = check_if_functions(&["lm"]).expect("function check should succeed");
+            // The console checks function types only when the origin needs it.
+            if actual.origin.needs_function_check() {
+                let _ = check_if_functions(&["lm"]).expect("function check should succeed");
+            }
             let after_functions = r_evaluation_count();
             assert_eq!(
-                actual, expected,
+                actual.candidates, expected,
                 "static hit must return only formatted formals"
             );
+            assert_eq!(actual.origin, CandidateOrigin::StaticFormals);
             assert_eq!(
                 [
                     after_token.saturating_sub(before),
@@ -102,8 +106,8 @@ fn experimental_static_first_hit_and_fallback() {
                     after_functions.saturating_sub(after_completion),
                     after_functions.saturating_sub(before),
                 ],
-                [1, 0, 1, 2],
-                "static hit wrapper sequence must be token=1, completion=0, function-check=1"
+                [1, 0, 0, 1],
+                "static hit wrapper sequence must be token=1, completion=0, function-check=0"
             );
 
             for unsupported in [
@@ -126,6 +130,7 @@ fn experimental_static_first_hit_and_fallback() {
                     get_completions_with_policy(unsupported, unsupported.len(), 1_000, &policy)
                         .expect("R fallback should remain available");
                 let after_completion = r_evaluation_count();
+                assert!(actual.origin.needs_function_check(), "{unsupported}");
                 let _ = check_if_functions(&["foo"]).expect("function check should succeed");
                 let after_functions = r_evaluation_count();
                 assert_eq!(
@@ -138,7 +143,10 @@ fn experimental_static_first_hit_and_fallback() {
                     [1, 1, 1, 3],
                     "fallback wrapper sequence must be token=1, completion=1, function-check=1: {unsupported}"
                 );
-                assert_eq!(actual, expected, "R fallback candidates: {unsupported}");
+                assert_eq!(
+                    actual.candidates, expected,
+                    "R fallback candidates: {unsupported}"
+                );
             }
         },
     );

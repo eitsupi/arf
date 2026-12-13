@@ -52,23 +52,54 @@ impl Drop for SuppressStderrGuard {
     }
 }
 
+/// Where a set of completion candidates came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CandidateOrigin {
+    /// R's completer or package discovery: candidates may name any object.
+    R,
+    /// Formal argument names of an installed function, read statically.
+    StaticFormals,
+}
+
+impl CandidateOrigin {
+    /// Whether candidates may name functions, so deciding on
+    /// auto-parentheses needs a function check. Formal argument names are
+    /// never completed with parentheses.
+    pub fn needs_function_check(self) -> bool {
+        matches!(self, Self::R)
+    }
+}
+
+/// Completion candidates together with their origin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Completions {
+    pub candidates: Vec<String>,
+    pub origin: CandidateOrigin,
+}
+
 /// Get completions using the supplied static-formals runtime policy.
 pub fn get_completions_with_policy(
     line: &str,
     cursor_pos: usize,
     timeout_ms: u64,
     policy: &StaticFormalsPolicy,
-) -> HarpResult<Vec<String>> {
+) -> HarpResult<Completions> {
     if let Some(result) = static_formals::lookup_with_policy(line, cursor_pos, policy)
         && let Some(candidates) = static_formals::production_candidates(&result)
     {
         // Experimental limitation: a static hit returns formal candidates
         // only. Additional candidates from R's completer are intentionally not
         // merged until artifact/runtime agreement has been evaluated further.
-        return Ok(candidates);
+        return Ok(Completions {
+            candidates,
+            origin: CandidateOrigin::StaticFormals,
+        });
     }
 
-    get_r_completions(line, cursor_pos, timeout_ms)
+    Ok(Completions {
+        candidates: get_r_completions(line, cursor_pos, timeout_ms)?,
+        origin: CandidateOrigin::R,
+    })
 }
 
 /// Run the existing R completion oracle without the experimental static-first

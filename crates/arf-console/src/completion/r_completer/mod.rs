@@ -5,6 +5,7 @@ mod namespace;
 mod quoting;
 
 use super::string_context::{complete_path_in_string, detect_string_context};
+use arf_harp::completion::{CandidateOrigin, Completions};
 use context::{CompletionContext, completion_context, detect_library_context};
 use namespace::{NamespaceExportCache, NamespaceFuzzyCache, parse_namespace_token};
 use quoting::has_special_suffix;
@@ -23,6 +24,9 @@ struct CompletionCache {
     suffix: String,
     /// The full completion results from R.
     completions: Vec<String>,
+    /// Where the completions came from, kept so that cached results skip
+    /// function checks exactly as fresh ones do.
+    origin: CandidateOrigin,
     /// When the completion was fetched.
     timestamp: Instant,
 }
@@ -149,16 +153,22 @@ impl RCompleter {
     }
 
     /// Filter cached completions for a new token (prefix extension).
-    fn filter_cached(&self, token: &str) -> Vec<String> {
+    fn filter_cached(&self, token: &str) -> Completions {
         if let Some(cache) = &self.cache {
-            cache
-                .completions
-                .iter()
-                .filter(|c| c.starts_with(token))
-                .cloned()
-                .collect()
+            Completions {
+                candidates: cache
+                    .completions
+                    .iter()
+                    .filter(|c| c.starts_with(token))
+                    .cloned()
+                    .collect(),
+                origin: cache.origin,
+            }
         } else {
-            vec![]
+            Completions {
+                candidates: vec![],
+                origin: CandidateOrigin::R,
+            }
         }
     }
 
@@ -259,7 +269,7 @@ impl RCompleter {
             };
 
             // Only cache non-empty results with non-empty tokens
-            if !fresh.is_empty()
+            if !fresh.candidates.is_empty()
                 && !token.is_empty()
                 && let Some(context) = context
             {
@@ -267,7 +277,8 @@ impl RCompleter {
                     token: context.token,
                     prefix: context.prefix,
                     suffix: context.suffix,
-                    completions: fresh.clone(),
+                    completions: fresh.candidates.clone(),
+                    origin: fresh.origin,
                     timestamp: Instant::now(),
                 });
             }
@@ -275,6 +286,10 @@ impl RCompleter {
             fresh
         };
 
+        let Completions {
+            candidates: completions,
+            origin,
+        } = completions;
         if completions.is_empty() {
             return vec![];
         }
@@ -291,11 +306,7 @@ impl RCompleter {
         }
 
         // Determine which completions are functions (for parenthesis insertion)
-        let is_function = if self.auto_paren_limit > 0 {
-            self.check_function_types(&filtered)
-        } else {
-            vec![false; filtered.len()]
-        };
+        let is_function = self.check_function_types(&filtered, origin);
 
         // Convert to reedline Suggestions
         let match_len = token.len();
@@ -340,36 +351,45 @@ impl RCompleter {
 impl RCompleter {
     /// Check which completions are functions.
     ///
-    /// Only checks up to `auto_paren_limit` items for performance.
-    fn check_function_types(&self, completions: &[String]) -> Vec<bool> {
-        // Only check the first N items
-        let check_count = completions.len().min(self.auto_paren_limit);
-
-        if check_count == 0 {
-            return vec![false; completions.len()];
+    /// Only the candidates selected by [`function_check_indices`] are sent to
+    /// R; R is not called at all when none are selected.
+    fn check_function_types(&self, completions: &[String], origin: CandidateOrigin) -> Vec<bool> {
+        let mut result = vec![false; completions.len()];
+        let indices = function_check_indices(completions, origin, self.auto_paren_limit);
+        if indices.is_empty() {
+            return result;
         }
 
-        // Collect names to check (exclude items with special suffixes)
-        let names_to_check: Vec<&str> = completions[..check_count]
-            .iter()
-            .map(|s| {
-                if has_special_suffix(s) {
-                    // Don't check items with special suffixes
-                    ""
-                } else {
-                    s.as_str()
-                }
-            })
-            .collect();
-
-        // Call R to check function types
-        let checked = arf_harp::completion::check_if_functions(&names_to_check).unwrap_or_default();
-
-        // Extend with false for remaining items (not checked)
-        let mut result = checked;
-        result.resize(completions.len(), false);
+        let names: Vec<&str> = indices.iter().map(|&i| completions[i].as_str()).collect();
+        let checked = arf_harp::completion::check_if_functions(&names).unwrap_or_default();
+        for (&i, is_func) in indices.iter().zip(checked) {
+            result[i] = is_func;
+        }
         result
     }
+}
+
+/// Select the completions whose function type must be checked in R.
+///
+/// Returns indices among the first `limit` completions. Nothing is checked
+/// when the origin already rules out functions (static formal argument
+/// names), and names with a special suffix, such as argument names
+/// (`x = `) or `pkg::`, never get parentheses, so they are skipped too.
+fn function_check_indices(
+    completions: &[String],
+    origin: CandidateOrigin,
+    limit: usize,
+) -> Vec<usize> {
+    if !origin.needs_function_check() {
+        return vec![];
+    }
+    completions
+        .iter()
+        .take(limit)
+        .enumerate()
+        .filter(|(_, c)| !has_special_suffix(c))
+        .map(|(i, _)| i)
+        .collect()
 }
 
 #[cfg(test)]

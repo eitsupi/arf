@@ -465,6 +465,7 @@ fn completer_with_cache(token: &str, completions: Vec<String>) -> RCompleter {
         prefix: String::new(),
         suffix: String::new(),
         completions,
+        origin: CandidateOrigin::R,
         timestamp: Instant::now(),
     });
     c
@@ -547,6 +548,7 @@ fn completer_with_line_cache(line: &str, token: &str, completions: Vec<String>) 
         prefix: context.prefix,
         suffix: context.suffix,
         completions,
+        origin: CandidateOrigin::R,
         timestamp: Instant::now(),
     });
     c
@@ -586,4 +588,48 @@ fn test_completion_context_rejects_non_boundary_cursor_and_non_adjacent_token() 
     assert!(completion_context("éfo", 1, "fo").is_none());
     assert!(completion_context("stats::lm(foo", 13, "fo").is_none());
     assert!(completion_context("éfo", 4, "fo").is_some());
+}
+
+// --- Function check selection ---
+
+#[test]
+fn test_function_check_indices_by_origin() {
+    let completions: Vec<String> = ["formula=", "...", "data=", "mean", "x = ", "stats::"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+
+    assert_eq!(
+        super::function_check_indices(&completions, CandidateOrigin::StaticFormals, 50),
+        Vec::<usize>::new(),
+        "static formal names never need a function check"
+    );
+    assert_eq!(
+        super::function_check_indices(&completions, CandidateOrigin::R, 50),
+        vec![1, 3],
+        "names with a special suffix are not checked"
+    );
+    assert_eq!(
+        super::function_check_indices(&completions, CandidateOrigin::R, 2),
+        vec![1],
+        "the limit counts candidates in order"
+    );
+    assert!(super::function_check_indices(&completions, CandidateOrigin::R, 0).is_empty());
+}
+
+#[test]
+fn test_filter_cached_keeps_origin() {
+    let mut completer = RCompleter::new();
+    completer.cache = Some(CompletionCache {
+        token: "f".to_string(),
+        prefix: "stats::lm(".to_string(),
+        suffix: String::new(),
+        completions: vec!["formula=".to_string(), "data=".to_string()],
+        origin: CandidateOrigin::StaticFormals,
+        timestamp: Instant::now(),
+    });
+
+    let cached = completer.filter_cached("fo");
+    assert_eq!(cached.candidates, vec!["formula="]);
+    assert_eq!(cached.origin, CandidateOrigin::StaticFormals);
 }
