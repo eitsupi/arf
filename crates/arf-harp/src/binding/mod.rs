@@ -26,7 +26,8 @@ use std::ffi::{CStr, c_char, c_int};
 #[cfg(test)]
 mod tests;
 
-/// The longest symbol name R accepts, in bytes (R's `MAXIDSIZE`).
+/// The longest symbol name R accepts, in native-encoding bytes (R's
+/// `MAXIDSIZE`).
 const MAX_NAME_BYTES: usize = 10_000;
 
 /// The state of one binding in an environment frame.
@@ -87,10 +88,12 @@ impl Strategy {
 /// `name` is matched as R matches a name given as a string, for example by
 /// `get(name, envir = env, inherits = FALSE)`: it is converted to the
 /// native encoding, so in a non-UTF-8 locale characters it cannot represent
-/// become `<U+XXXX>` escapes. Names R cannot use as symbols (empty, longer
-/// than 10000 bytes, or containing a null byte) are rejected before calling
-/// R. Any R error during inspection, such as a name that becomes too long
-/// once converted, is returned as an error; R still prints its message.
+/// become `<U+XXXX>` escapes. Names R can never use as symbols (empty,
+/// containing a null byte, or of more than 10000 characters) are rejected
+/// before calling R. R limits the converted name to 10000 bytes, which only
+/// R can check because conversion can shrink or grow it; that and any other
+/// R error during inspection is returned as an error, and R still prints its
+/// message.
 ///
 /// # Safety
 /// Must be called on the R main thread with R initialized, and `env` must be
@@ -108,7 +111,7 @@ unsafe fn inspect_binding_with(
 ) -> HarpResult<BindingState> {
     validate_name(name)?;
     let name_ptr = name.as_ptr().cast::<c_char>();
-    // At most `MAX_NAME_BYTES`, so it fits.
+    // At most 4 bytes for each of at most `MAX_NAME_BYTES` characters.
     let name_len = name.len() as c_int;
 
     // Every call below can raise an R error (allocation, encoding
@@ -130,12 +133,20 @@ unsafe fn inspect_binding_with(
     }
 }
 
-/// Reject names that `Rf_install` would raise an R error for.
+/// Reject names that R would raise an error for in any locale.
+///
+/// Every character takes at least one byte in the native encoding, so a
+/// name of more than `MAX_NAME_BYTES` characters is always too long. The
+/// byte length is checked by R after conversion: a name of more than
+/// `MAX_NAME_BYTES` UTF-8 bytes can fit in a single-byte encoding.
 fn validate_name(name: &str) -> HarpResult<()> {
-    if name.is_empty() || name.len() > MAX_NAME_BYTES || name.contains('\0') {
+    let chars = name.chars().count();
+    if chars == 0 || chars > MAX_NAME_BYTES || name.contains('\0') {
         return Err(HarpError::TypeMismatch {
-            expected: format!("a binding name of 1 to {MAX_NAME_BYTES} bytes without null bytes"),
-            actual: format!("a name of {} bytes", name.len()),
+            expected: format!(
+                "a binding name of 1 to {MAX_NAME_BYTES} characters without null bytes"
+            ),
+            actual: format!("a name of {chars} characters"),
         });
     }
     Ok(())

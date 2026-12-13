@@ -167,11 +167,15 @@ fn inspect_binding_rejects_names_r_cannot_install() {
             let lib = r_library().unwrap();
             let longest = "a".repeat(MAX_NAME_BYTES);
             let too_long = "a".repeat(MAX_NAME_BYTES + 1);
+            let too_many_chars = "é".repeat(MAX_NAME_BYTES + 1);
+            // More than the limit in UTF-8 bytes but not in characters: it
+            // fits in a single-byte encoding, so only R can reject it.
+            let too_many_utf8_bytes = "é".repeat(MAX_NAME_BYTES / 2 + 1);
             unsafe {
                 for strategy in strategies(lib) {
                     let inspect =
                         |name: &str| inspect_binding_with(lib, *lib.r_globalenv, name, strategy);
-                    for name in ["", too_long.as_str(), "a\0b"] {
+                    for name in ["", &too_long, &too_many_chars, "a\0b"] {
                         assert!(
                             matches!(inspect(name), Err(HarpError::TypeMismatch { .. })),
                             "{strategy:?}: name of {} bytes must be rejected",
@@ -182,6 +186,10 @@ fn inspect_binding_rejects_names_r_cannot_install() {
                         inspect(&longest).unwrap(),
                         BindingState::Unbound,
                         "{strategy:?}"
+                    );
+                    assert!(
+                        matches!(inspect(&too_many_utf8_bytes), Err(HarpError::RError(_))),
+                        "{strategy:?}: R must decide on a name that may shrink"
                     );
                 }
             }
