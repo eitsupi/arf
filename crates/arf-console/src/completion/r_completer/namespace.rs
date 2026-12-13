@@ -116,8 +116,10 @@ pub(super) fn merge_lazydata(
 /// Select the candidates whose function type should be checked in R.
 ///
 /// Returns indices into `names`, limited to the first `limit` candidates.
-/// Lazy-data-only names are skipped: datasets are never functions, and
-/// evaluating them would load the data just to decide on parentheses.
+/// Lazy-data-only names are skipped. Lazy data can hold any R object,
+/// including a function, but its type is known only after loading it, and
+/// completion never loads data just to decide on parentheses. These
+/// candidates are therefore offered without parentheses.
 pub(super) fn function_check_indices<'a>(
     names: impl IntoIterator<Item = &'a str>,
     lazydata_only: &HashSet<String>,
