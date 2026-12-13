@@ -1884,7 +1884,7 @@
       "type": "object",
       "properties": {
         "fuzzy": {
-          "description": "Enable fuzzy matching for R code completions.\n\nWhen enabled, typing `pkg::partial` uses fuzzy matching against all\nexported names from the package, so `sf::geo` can match `sf::st_geometry`.\nAlso enables fuzzy matching for `library()`/`require()` package names.\nWhen disabled (default), only R's built-in prefix matching is used.",
+          "description": "Enable fuzzy matching for R code completions.\n\nWhen enabled, typing `pkg::partial` uses fuzzy matching against all\nexported names and lazy-loaded datasets from the package, so `sf::geo`\ncan match `sf::st_geometry`.\nAlso enables fuzzy matching for `library()`/`require()` package names.\nWhen disabled (default), only R's built-in prefix matching is used.",
           "type": "boolean",
           "default": false
         },

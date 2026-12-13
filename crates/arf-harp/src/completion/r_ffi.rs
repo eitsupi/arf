@@ -17,11 +17,6 @@ use std::ffi::CString;
 /// Returns an empty vector if the R evaluation fails (e.g., package not
 /// installed). May return `Err` if the R runtime itself is unavailable.
 pub fn get_namespace_exports(pkg: &str, triple_colon: bool) -> HarpResult<Vec<String>> {
-    let _guard = super::SuppressStderrGuard::new();
-
-    let lib = r_library()?;
-    let mut protect = RProtect::new();
-
     // For `:::`, list all namespace objects (including internals).
     // For `::`, only exported names.
     let code = if triple_colon {
@@ -43,6 +38,39 @@ pub fn get_namespace_exports(pkg: &str, triple_colon: bool) -> HarpResult<Vec<St
             pkg = escape_r_string(pkg),
         )
     };
+
+    eval_names_in_base_env(&code)
+}
+
+/// Get the names of a package's lazy-loaded datasets (`LazyData`).
+///
+/// `pkg::name` also resolves these names, after the exports, so `::`
+/// completion offers them too. Only the names are listed: the datasets'
+/// promises are not forced.
+///
+/// Returns an empty vector if the R evaluation fails (e.g., package not
+/// installed). May return `Err` if the R runtime itself is unavailable.
+pub fn get_namespace_lazydata(pkg: &str) -> HarpResult<Vec<String>> {
+    let code = format!(
+        r#"
+        tryCatch({{
+            ls(getNamespaceInfo("{pkg}", "lazydata"), all.names = TRUE)
+        }}, error = function(e) character(0))
+        "#,
+        pkg = escape_r_string(pkg),
+    );
+
+    eval_names_in_base_env(&code)
+}
+
+/// Evaluate R code that yields a character vector in the base environment.
+///
+/// Returns an empty vector if parsing or evaluation fails.
+fn eval_names_in_base_env(code: &str) -> HarpResult<Vec<String>> {
+    let _guard = super::SuppressStderrGuard::new();
+
+    let lib = r_library()?;
+    let mut protect = RProtect::new();
 
     unsafe {
         let code_cstring = CString::new(code).map_err(|_| HarpError::TypeMismatch {

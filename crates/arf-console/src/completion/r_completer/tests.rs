@@ -1,7 +1,8 @@
 use super::context::LibraryContext;
-use super::namespace::NamespaceToken;
+use super::namespace::{NamespaceToken, function_check_indices, merge_lazydata};
 use super::quoting::needs_backtick_quoting;
 use super::*;
+use std::collections::HashSet;
 
 // --- Namespace token parsing tests ---
 
@@ -127,7 +128,7 @@ fn test_needs_backtick_quoting() {
 fn test_store_namespace_exports_caches_non_empty() {
     let mut completer = RCompleter::new();
     let exports = vec!["filter".to_string(), "mutate".to_string()];
-    completer.store_namespace_exports("dplyr", false, exports.clone());
+    completer.store_namespace_exports("dplyr", false, exports.clone(), HashSet::new());
 
     let cached = completer.namespace_cache.get("dplyr::").unwrap();
     assert_eq!(cached.exports, exports);
@@ -136,7 +137,7 @@ fn test_store_namespace_exports_caches_non_empty() {
 #[test]
 fn test_store_namespace_exports_skips_empty() {
     let mut completer = RCompleter::new();
-    completer.store_namespace_exports("nonexistent", false, vec![]);
+    completer.store_namespace_exports("nonexistent", false, vec![], HashSet::new());
 
     assert!(!completer.namespace_cache.contains_key("nonexistent::"));
 }
@@ -146,11 +147,11 @@ fn test_store_namespace_exports_removes_stale_on_empty() {
     let mut completer = RCompleter::new();
 
     // First store a valid entry
-    completer.store_namespace_exports("pkg", false, vec!["func".to_string()]);
+    completer.store_namespace_exports("pkg", false, vec!["func".to_string()], HashSet::new());
     assert!(completer.namespace_cache.contains_key("pkg::"));
 
     // Storing empty should remove the existing entry
-    completer.store_namespace_exports("pkg", false, vec![]);
+    completer.store_namespace_exports("pkg", false, vec![], HashSet::new());
     assert!(!completer.namespace_cache.contains_key("pkg::"));
 }
 
@@ -170,12 +171,18 @@ fn test_store_namespace_exports_evicts_expired() {
         "old_pkg::".to_string(),
         NamespaceExportCache {
             exports: vec!["old_func".to_string()],
+            lazydata_only: HashSet::new(),
             timestamp: expired_timestamp,
         },
     );
 
     // Store a new entry — should evict the expired one
-    completer.store_namespace_exports("new_pkg", false, vec!["new_func".to_string()]);
+    completer.store_namespace_exports(
+        "new_pkg",
+        false,
+        vec!["new_func".to_string()],
+        HashSet::new(),
+    );
 
     assert!(!completer.namespace_cache.contains_key("old_pkg::"));
     assert!(completer.namespace_cache.contains_key("new_pkg::"));
@@ -184,11 +191,12 @@ fn test_store_namespace_exports_evicts_expired() {
 #[test]
 fn test_separate_cache_for_double_and_triple_colon() {
     let mut completer = RCompleter::new();
-    completer.store_namespace_exports("pkg", false, vec!["exported".to_string()]);
+    completer.store_namespace_exports("pkg", false, vec!["exported".to_string()], HashSet::new());
     completer.store_namespace_exports(
         "pkg",
         true,
         vec!["exported".to_string(), "internal".to_string()],
+        HashSet::new(),
     );
 
     let double = completer.namespace_cache.get("pkg::").unwrap();
@@ -199,9 +207,32 @@ fn test_separate_cache_for_double_and_triple_colon() {
 }
 
 #[test]
+fn test_merge_lazydata_prefers_exports() {
+    let exports = vec!["ggplot".to_string(), "shared".to_string()];
+    let lazydata = vec!["diamonds".to_string(), "shared".to_string()];
+
+    let (names, lazydata_only) = merge_lazydata(exports, lazydata);
+
+    assert_eq!(names, vec!["ggplot", "shared", "diamonds"]);
+    assert_eq!(lazydata_only, HashSet::from(["diamonds".to_string()]));
+}
+
+#[test]
+fn test_function_check_indices_skips_lazydata_only() {
+    let lazydata_only = HashSet::from(["mtcars".to_string()]);
+    let names = ["mtcars", "mean", "median", "mode"];
+
+    assert_eq!(
+        function_check_indices(names, &lazydata_only, 3),
+        vec![1, 2],
+        "lazy data must not be evaluated, and the limit still counts it"
+    );
+}
+
+#[test]
 fn test_invalidate_cache_preserves_namespace_cache() {
     let mut completer = RCompleter::new();
-    completer.store_namespace_exports("dplyr", false, vec!["filter".to_string()]);
+    completer.store_namespace_exports("dplyr", false, vec!["filter".to_string()], HashSet::new());
 
     completer.invalidate_cache();
 

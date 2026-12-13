@@ -28,7 +28,7 @@ use arf_libr::{restore_stderr, suppress_stderr};
 use context::{PackageContext, detect_package_context};
 
 pub use package_discovery::get_installed_packages;
-pub use r_ffi::{check_if_functions, get_namespace_exports, get_token};
+pub use r_ffi::{check_if_functions, get_namespace_exports, get_namespace_lazydata, get_token};
 pub use static_formals::{StaticFormalsMode, StaticFormalsPolicy};
 
 /// Guard that suppresses R stderr output and restores it on drop.

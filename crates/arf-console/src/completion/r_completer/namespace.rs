@@ -6,6 +6,7 @@ use super::context::LibraryContext;
 use super::quoting::{has_special_suffix, needs_backtick_quoting};
 use crate::fuzzy::fuzzy_match;
 use reedline::{Span, Suggestion};
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 /// Parsed `pkg::partial` or `pkg:::partial` token from user input.
@@ -85,8 +86,50 @@ pub(super) fn parse_namespace_token(line: &str, cursor_pos: usize) -> Option<Nam
 
 /// Cache entry for namespace exports.
 pub(super) struct NamespaceExportCache {
+    /// Names offered after `pkg::` (or `pkg:::`): exports first, then any
+    /// lazy-loaded dataset names that are not also exported.
     pub(super) exports: Vec<String>,
+    /// Names in `exports` that are only lazy-loaded datasets.
+    pub(super) lazydata_only: HashSet<String>,
     pub(super) timestamp: Instant,
+}
+
+/// Append lazy-loaded dataset names to the exports.
+///
+/// `pkg::name` resolves exports before lazy data, so a name present in both
+/// stays an export. Returns the combined names and the lazy-data-only subset.
+pub(super) fn merge_lazydata(
+    mut exports: Vec<String>,
+    lazydata: Vec<String>,
+) -> (Vec<String>, HashSet<String>) {
+    let mut seen: HashSet<String> = exports.iter().cloned().collect();
+    let mut lazydata_only = HashSet::new();
+    for name in lazydata {
+        if seen.insert(name.clone()) {
+            lazydata_only.insert(name.clone());
+            exports.push(name);
+        }
+    }
+    (exports, lazydata_only)
+}
+
+/// Select the candidates whose function type should be checked in R.
+///
+/// Returns indices into `names`, limited to the first `limit` candidates.
+/// Lazy-data-only names are skipped: datasets are never functions, and
+/// evaluating them would load the data just to decide on parentheses.
+pub(super) fn function_check_indices<'a>(
+    names: impl IntoIterator<Item = &'a str>,
+    lazydata_only: &HashSet<String>,
+    limit: usize,
+) -> Vec<usize> {
+    names
+        .into_iter()
+        .take(limit)
+        .enumerate()
+        .filter(|(_, name)| !lazydata_only.contains(*name))
+        .map(|(i, _)| i)
+        .collect()
 }
 
 /// Cache for fuzzy namespace completion results (debounce).
@@ -137,6 +180,7 @@ impl RCompleter {
         pkg: &str,
         triple_colon: bool,
         exports: Vec<String>,
+        lazydata_only: HashSet<String>,
     ) {
         let cache_key = Self::namespace_cache_key(pkg, triple_colon);
 
@@ -158,6 +202,7 @@ impl RCompleter {
             cache_key,
             NamespaceExportCache {
                 exports,
+                lazydata_only,
                 timestamp: Instant::now(),
             },
         );
@@ -181,7 +226,16 @@ impl RCompleter {
         let exports =
             arf_harp::completion::get_namespace_exports(pkg, triple_colon).unwrap_or_default();
 
-        self.store_namespace_exports(pkg, triple_colon, exports);
+        // `pkg::name` also resolves lazy-loaded datasets, but `pkg:::name`
+        // only looks in the namespace itself.
+        let (exports, lazydata_only) = if triple_colon {
+            (exports, HashSet::new())
+        } else {
+            let lazydata = arf_harp::completion::get_namespace_lazydata(pkg).unwrap_or_default();
+            merge_lazydata(exports, lazydata)
+        };
+
+        self.store_namespace_exports(pkg, triple_colon, exports, lazydata_only);
     }
 
     /// Complete `pkg::partial` using fuzzy matching against namespace exports.
@@ -193,8 +247,8 @@ impl RCompleter {
         // Ensure exports are cached, then borrow to avoid cloning the full list
         self.ensure_namespace_cached(&ns_token.package, ns_token.triple_colon);
         let cache_key = Self::namespace_cache_key(&ns_token.package, ns_token.triple_colon);
-        let exports = match self.namespace_cache.get(&cache_key) {
-            Some(entry) if !entry.exports.is_empty() => &entry.exports,
+        let (exports, lazydata_only) = match self.namespace_cache.get(&cache_key) {
+            Some(entry) if !entry.exports.is_empty() => (&entry.exports, &entry.lazydata_only),
             _ => return vec![],
         };
 
@@ -262,13 +316,23 @@ impl RCompleter {
             .collect();
 
         // Check function types for auto-paren (using qualified names)
-        let check_names: Vec<&str> = qualified
-            .iter()
-            .take(self.auto_paren_limit)
-            .map(|(name, _)| name.as_str())
-            .collect();
-        let is_function =
-            arf_harp::completion::check_if_functions(&check_names).unwrap_or_default();
+        let check_indices = function_check_indices(
+            matched.iter().map(|(export, _, _)| export.as_str()),
+            lazydata_only,
+            self.auto_paren_limit,
+        );
+        let mut is_function = vec![false; qualified.len()];
+        if !check_indices.is_empty() {
+            let check_names: Vec<&str> = check_indices
+                .iter()
+                .map(|&i| qualified[i].0.as_str())
+                .collect();
+            let checked =
+                arf_harp::completion::check_if_functions(&check_names).unwrap_or_default();
+            for (&i, is_func) in check_indices.iter().zip(checked) {
+                is_function[i] = is_func;
+            }
+        }
 
         let span = Span {
             start: ns_token.start_pos,
@@ -280,7 +344,7 @@ impl RCompleter {
             .zip(matched.iter())
             .enumerate()
             .map(|(i, ((base_value, indices), (export, _, _)))| {
-                let is_func = is_function.get(i).copied().unwrap_or(false);
+                let is_func = is_function[i];
 
                 let (value, extra_info) = if is_func && !has_special_suffix(export) {
                     (format!("{}()", base_value), Some("function".to_string()))
