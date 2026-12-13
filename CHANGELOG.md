@@ -15,7 +15,7 @@
 - When the R shared library is found but cannot be loaded, arf now reports its path and the system loader's error (#542).
 - **Experimental:** Fuzzy `pkg::` completion now offers datasets lazy-loaded by the package, such as `datasets::mtcars`.
 - Tab completion no longer creates or overwrites global objects such as `length` when replacement functions like `length<-.difftime` are among the candidates.
-- Tab completion of a `pkg::name` candidate that is a lazy-loaded dataset, such as `datasets::mtcars`, no longer loads the dataset to decide whether to add parentheses.
+- Tab completion of a `pkg::name` candidate that refers to a lazy-loaded dataset rather than an export, such as `datasets::mtcars`, no longer loads the dataset to decide whether to add parentheses.
 
 ## [0.7.3-rc.1] - 2026-12-12
 
