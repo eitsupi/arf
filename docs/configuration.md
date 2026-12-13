@@ -896,13 +896,15 @@ mode = "prefer-static"
 packages = ["mypackage"]
 ```
 
-For a package whose namespace is not loaded, parentheses are added from the
-type stored in the package's installed code, again without loading it or
-evaluating anything. Only explicit exports defined in the package itself are
-recognized; re-exports from other packages, exports matched only by an export
-pattern, and values assigned when the package is loaded (for example in
-`.onLoad`) are not, and such candidates are offered without parentheses. This
-type check is always on and needs no setting.
+For an unloaded namespace, arf estimates which explicit local exports are
+functions from the installed code database. The stored type can differ from
+the runtime type if, for example, `.onLoad()` replaces a binding. Unresolved
+re-exports and other unknown types are offered without parentheses.
+
+Function type checks are always enabled, independently of static candidate
+listing. For delayed package code, arf recognizes the usual `lazyLoadDBfetch`
+call and its database record. A user-defined promise that mimics this call
+can produce a different type.
 
 Exclusions are case-sensitive exact package names and apply only to static
 namespace completion. An excluded package uses R's completion, which loads

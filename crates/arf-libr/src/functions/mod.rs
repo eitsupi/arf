@@ -70,6 +70,7 @@ pub struct RLibrary {
     pub vmaxset: unsafe extern "C" fn(*const std::ffi::c_void),
 
     // Type checking
+    pub altrep: Option<unsafe extern "C" fn(SEXP) -> c_int>,
     pub rf_typeof: unsafe extern "C" fn(SEXP) -> c_int,
     pub rf_isstring: unsafe extern "C" fn(SEXP) -> Rboolean,
 
@@ -452,6 +453,10 @@ impl RLibrary {
                 .ok()
                 .map(|symbol| *symbol)
                 .filter(|pointer| !pointer.is_null());
+            let altrep = library
+                .get::<unsafe extern "C" fn(SEXP) -> c_int>(b"ALTREP\0")
+                .ok()
+                .map(|symbol| *symbol);
             let r_get_binding_type = library
                 .get::<unsafe extern "C" fn(SEXP, SEXP) -> c_int>(b"R_GetBindingType\0")
                 .ok()
@@ -749,6 +754,7 @@ impl RLibrary {
                 rf_getcharce,
                 vmaxget,
                 vmaxset,
+                altrep,
                 rf_typeof,
                 rf_isstring,
                 rf_printvalue,

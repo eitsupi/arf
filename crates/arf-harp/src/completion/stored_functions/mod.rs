@@ -4,7 +4,7 @@
 //! Installed packages keep their R objects in `R/<pkg>.rdb`, indexed by
 //! `R/<pkg>.rdx`. A loaded namespace binds each of them to an unforced
 //! promise `lazyLoadDBfetch(key, datafile, compressed, envhook)` that reads
-//! the record at `key`. This module reads only the stored type of a record:
+//! the record at `key`. Inspecting the stored type may decompress the record:
 //! closures, builtins and specials are functions, other known types are not,
 //! and anything else is [`FunctionKind::Unknown`], which callers treat as
 //! "not known to be a function" without evaluating anything.
@@ -18,17 +18,16 @@
 //!   stored value can differ from the loaded one when `.onLoad` assigns the
 //!   binding: then the stored type (often `NULL`) is reported.
 //! - [`delayed_function_kind`] inspects an unforced promise bound in a
-//!   loaded environment. The promise names its record directly, so the
-//!   result is the type the promise would produce.
+//!   loaded environment. This estimates the type from a standard lazy-load
+//!   call and cannot verify arbitrary user-defined promises.
 
 mod db;
 mod promise;
 #[cfg(test)]
 mod tests;
 
-use crate::binding::{BindingState, inspect_binding};
 use crate::lib_paths::{cached_lib_paths, installed_package_dir};
-use arf_libr::r_library;
+use crate::namespace_registry::namespace_is_loaded;
 use rd_rds::package::{MetadataField, NamespaceMetadata, StoredKind};
 use std::collections::{BTreeSet, HashMap};
 
@@ -157,18 +156,4 @@ pub(crate) fn unloaded_export<'a>(
         .entry(package.to_owned())
         .or_insert_with(|| namespace_is_loaded(package));
     (is_loaded == Some(false)).then_some((package, export))
-}
-
-/// Whether the namespace of `package` is loaded, read from R's namespace
-/// registry without evaluating anything. `None` when it cannot be read.
-fn namespace_is_loaded(package: &str) -> Option<bool> {
-    let lib = r_library().ok()?;
-    let registry = unsafe { *lib.r_namespace_registry? };
-    // SAFETY: called on the R thread during completion; the registry is a
-    // global environment that is never collected.
-    match unsafe { inspect_binding(registry, package) }.ok()? {
-        BindingState::Unbound => Some(false),
-        BindingState::Value(_) => Some(true),
-        _ => None,
-    }
 }
