@@ -222,10 +222,12 @@ fn static_exports_match_r_without_loading_namespaces() {
                     completions.candidates
                 );
                 let names: Vec<&str> = completions.candidates.iter().map(String::as_str).collect();
+                let before = r_evaluation_count();
                 let functions = check_if_functions(&names).expect("function check should succeed");
+                assert_eq!(r_evaluation_count(), before, "stored kinds need no R");
                 assert!(
-                    functions.iter().all(|f| !f),
-                    "unloaded namespace gets no parentheses"
+                    functions.iter().all(|f| *f),
+                    "geom_po* exports are stored closures: {functions:?}"
                 );
                 assert!(
                     !is_loaded("ggplot2"),
@@ -310,6 +312,110 @@ fn static_exports_match_r_without_loading_namespaces() {
                 );
             }
             assert!(static_hits > 0, "at least one package should be static");
+        },
+    );
+}
+
+/// Compare stored-kind function detection for packages whose namespace is
+/// not loaded with `is.function()` after loading them, and measure it.
+#[test]
+#[ignore = "requires an installed R package corpus"]
+fn stored_function_kinds_match_r() {
+    with_r_in_subprocess(
+        concat!(module_path!(), "::stored_function_kinds_match_r"),
+        || {
+            use super::stored_functions::{FunctionKind, exported_function_kinds};
+            use crate::eval_string;
+
+            lib_paths::populate_lib_paths().expect("R library paths should be available");
+            let lib = arf_libr::r_library().unwrap();
+            let strings = |code: &str| -> Vec<String> {
+                let value = eval_string(code).expect("R code should succeed");
+                unsafe {
+                    (0..(lib.rf_xlength)(value.sexp()))
+                        .map(|i| {
+                            let elt = (lib.string_elt)(value.sexp(), i);
+                            std::ffi::CStr::from_ptr((lib.r_charsxp)(elt))
+                                .to_string_lossy()
+                                .into_owned()
+                        })
+                        .collect()
+                }
+            };
+
+            let mut false_positives = Vec::new();
+            for package in [
+                "ggplot2", "purrr", "polars", "tibble", "S7", "httr2", "splines", "grid", "tools",
+                "parallel",
+            ] {
+                let loaded = strings(&format!(
+                    r#"invisible(if (!nzchar(system.file(package = "{package}"))) "absent"
+                        else if (isNamespaceLoaded("{package}")) "loaded" else "unloaded")"#
+                ));
+                if loaded[0] != "unloaded" {
+                    eprintln!("{package}: {}", loaded[0]);
+                    continue;
+                }
+                // Read the export list from installed metadata so that the
+                // namespace stays unloaded until the static pass is done.
+                let exports = match super::namespace_names(package) {
+                    Ok(names) => names.exports,
+                    Err(_) => strings(&format!(
+                        r#"invisible(unname(unlist(readRDS(file.path(
+                            system.file(package = "{package}"), "Meta", "nsInfo.rds"))$exports)))"#
+                    )),
+                };
+                let names: Vec<&str> = exports.iter().map(String::as_str).collect();
+                let before = r_evaluation_count();
+                let start = std::time::Instant::now();
+                let kinds = exported_function_kinds(package, &names);
+                let elapsed = start.elapsed();
+                assert_eq!(r_evaluation_count(), before, "{package}: no R evaluation");
+                // A completion checks at most `auto_paren_limit` (50) names.
+                let start = std::time::Instant::now();
+                exported_function_kinds(package, &names[..names.len().min(50)]);
+                let warm = start.elapsed();
+
+                let quoted: Vec<String> = names
+                    .iter()
+                    .map(|n| format!(r#""{}""#, crate::escape_r_string(n)))
+                    .collect();
+                let actual = strings(&format!(
+                    r#"invisible(vapply(c({}), function(name) {{
+                        value <- tryCatch(getExportedValue("{package}", name),
+                                          error = function(e) NULL)
+                        if (is.function(value)) "function" else "other"
+                    }}, ""))"#,
+                    quoted.join(", ")
+                ));
+                let (mut agree, mut unknown_functions, mut not_function_functions) = (0, 0, 0);
+                for ((name, kind), actual) in names.iter().zip(&kinds).zip(&actual) {
+                    match (kind, actual.as_str()) {
+                        (FunctionKind::Function, "function")
+                        | (FunctionKind::NotFunction | FunctionKind::Unknown, "other") => {
+                            agree += 1
+                        }
+                        (FunctionKind::Function, _) => {
+                            false_positives.push(format!("{package}::{name}"))
+                        }
+                        (FunctionKind::Unknown, _) => unknown_functions += 1,
+                        (FunctionKind::NotFunction, _) => {
+                            not_function_functions += 1;
+                            eprintln!(
+                                "  {package}::{name}: stored non-function, function at runtime"
+                            );
+                        }
+                    }
+                }
+                eprintln!(
+                    "{package}: {} exports in {elapsed:?} (50 warm: {warm:?}); agree {agree}, unknown but function {unknown_functions}, stored non-function but function {not_function_functions}",
+                    names.len()
+                );
+            }
+            assert!(
+                false_positives.is_empty(),
+                "stored functions that are not functions at runtime: {false_positives:?}"
+            );
         },
     );
 }

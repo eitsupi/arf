@@ -896,10 +896,19 @@ mode = "prefer-static"
 packages = ["mypackage"]
 ```
 
-Candidates of a package whose namespace is not loaded are offered without
-parentheses, because deciding whether they are functions would require
-loading the namespace. Exclusions are case-sensitive exact package names and
-apply only to static namespace completion.
+For an unloaded namespace, arf estimates which explicit local exports are
+functions from the installed code database. The stored type can differ from
+the runtime type if, for example, `.onLoad()` replaces a binding. Unresolved
+re-exports and other unknown types are offered without parentheses.
+
+Function type checks are always enabled, independently of static candidate
+listing. For delayed package code, arf recognizes the usual `lazyLoadDBfetch`
+call and its database record. A user-defined promise that mimics this call
+can produce a different type.
+
+Exclusions are case-sensitive exact package names and apply only to static
+namespace completion. An excluded package uses R's completion, which loads
+its namespace.
 
 ### History Forget
 

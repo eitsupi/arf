@@ -70,6 +70,7 @@ pub struct RLibrary {
     pub vmaxset: unsafe extern "C" fn(*const std::ffi::c_void),
 
     // Type checking
+    pub altrep: Option<unsafe extern "C" fn(SEXP) -> c_int>,
     pub rf_typeof: unsafe extern "C" fn(SEXP) -> c_int,
     pub rf_isstring: unsafe extern "C" fn(SEXP) -> Rboolean,
 
@@ -91,6 +92,7 @@ pub struct RLibrary {
     pub rf_lcons: unsafe extern "C" fn(SEXP, SEXP) -> SEXP,
     pub rf_cons: unsafe extern "C" fn(SEXP, SEXP) -> SEXP,
     pub car: unsafe extern "C" fn(SEXP) -> SEXP,
+    pub cdr: unsafe extern "C" fn(SEXP) -> SEXP,
 
     // Logical vector access
     pub logical: unsafe extern "C" fn(SEXP) -> *mut c_int,
@@ -404,6 +406,7 @@ impl RLibrary {
             load_symbol!(rf_lcons, b"Rf_lcons\0");
             load_symbol!(rf_cons, b"Rf_cons\0");
             load_symbol!(car, b"CAR\0");
+            load_symbol!(cdr, b"CDR\0");
 
             // Load logical access
             load_symbol!(logical, b"LOGICAL\0");
@@ -450,6 +453,10 @@ impl RLibrary {
                 .ok()
                 .map(|symbol| *symbol)
                 .filter(|pointer| !pointer.is_null());
+            let altrep = library
+                .get::<unsafe extern "C" fn(SEXP) -> c_int>(b"ALTREP\0")
+                .ok()
+                .map(|symbol| *symbol);
             let r_get_binding_type = library
                 .get::<unsafe extern "C" fn(SEXP, SEXP) -> c_int>(b"R_GetBindingType\0")
                 .ok()
@@ -747,6 +754,7 @@ impl RLibrary {
                 rf_getcharce,
                 vmaxget,
                 vmaxset,
+                altrep,
                 rf_typeof,
                 rf_isstring,
                 rf_printvalue,
@@ -757,6 +765,7 @@ impl RLibrary {
                 rf_lcons,
                 rf_cons,
                 car,
+                cdr,
                 logical,
                 integer,
                 real,

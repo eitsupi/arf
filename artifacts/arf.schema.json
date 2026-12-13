@@ -2260,7 +2260,7 @@
       }
     },
     "StaticExportsConfig": {
-      "description": "Configuration for static `pkg::` candidates.\n\nWhen enabled, `pkg::` completion of a package that is not loaded lists\nits declared exports and lazy-loaded datasets from its installed files\ninstead of asking R, so the namespace is not loaded. Loaded packages,\nand packages whose exports cannot be listed completely this way (export\npatterns, S4 exports, unreadable metadata), still use R. Function candidates of a package whose namespace is not\nloaded are offered without parentheses.",
+      "description": "Configuration for static `pkg::` candidates.\n\nWhen enabled, `pkg::` completion of a package that is not loaded lists\nits declared exports and lazy-loaded datasets from its installed files\ninstead of asking R, so the namespace is not loaded. Loaded packages,\nand packages whose exports cannot be listed completely this way (export\npatterns, S4 exports, unreadable metadata), still use R. For unloaded packages,\narf uses stored function types to add parentheses.",
       "type": "object",
       "properties": {
         "exclusions": {

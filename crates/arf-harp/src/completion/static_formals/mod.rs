@@ -8,10 +8,11 @@
 
 mod lookup;
 mod parse;
+pub(crate) use parse::is_valid_identifier;
 #[cfg(test)]
 mod tests;
 
-use parse::{is_valid_identifier, parse_request};
+use parse::parse_request;
 use rd_rds::package::{DefaultPresence, StoredKind};
 use std::collections::HashSet;
 

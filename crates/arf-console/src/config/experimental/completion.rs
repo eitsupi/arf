@@ -60,8 +60,8 @@ pub struct StaticCompletionConfig {
 /// its declared exports and lazy-loaded datasets from its installed files
 /// instead of asking R, so the namespace is not loaded. Loaded packages,
 /// and packages whose exports cannot be listed completely this way (export
-/// patterns, S4 exports, unreadable metadata), still use R. Function candidates of a package whose namespace is not
-/// loaded are offered without parentheses.
+/// patterns, S4 exports, unreadable metadata), still use R. For unloaded packages,
+/// arf uses stored function types to add parentheses.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct StaticExportsConfig {

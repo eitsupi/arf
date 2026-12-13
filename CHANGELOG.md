@@ -4,7 +4,7 @@
 
 ### Added
 
-- **Experimental:** `[experimental.r_completion.static.exports]` lists `pkg::` completions for packages that are not loaded yet from installed package metadata, including lazy-loaded datasets, without loading the namespace.
+- **Experimental:** `[experimental.r_completion.static.exports]` uses installed metadata to suggest exports and lazy-loaded datasets for unloaded namespaces. It uses stored function types to add parentheses.
 
 ### Changed
 

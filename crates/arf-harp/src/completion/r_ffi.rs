@@ -351,8 +351,12 @@ unsafe fn extract_single_string(sexp: SEXP) -> HarpResult<String> {
 
 /// Check if the given names are functions in R.
 ///
-/// This function checks multiple names efficiently in a single R call.
-/// Returns a vector of booleans indicating whether each name is a function.
+/// Returns a vector of booleans indicating whether each name is known to be
+/// a function. `pkg::name` candidates of a package whose namespace is not
+/// loaded are classified from the installed code database without loading
+/// it (see [`super::stored_functions`]); a name whose type is unknown there
+/// is reported as not a function. The remaining names are checked in a
+/// single R call.
 ///
 /// # Arguments
 /// * `names` - The names to check
@@ -361,6 +365,38 @@ unsafe fn extract_single_string(sexp: SEXP) -> HarpResult<String> {
 /// For performance, callers should limit the number of names checked.
 /// Checking ~50 names takes <1ms, but thousands can take 100+ms.
 pub fn check_if_functions(names: &[&str]) -> HarpResult<Vec<bool>> {
+    let mut result = vec![false; names.len()];
+    let mut in_r: Vec<(usize, &str)> = Vec::new();
+    let mut unloaded: std::collections::BTreeMap<&str, Vec<(usize, &str)>> =
+        std::collections::BTreeMap::new();
+    let mut loaded_cache = std::collections::HashMap::new();
+    for (index, name) in names.iter().enumerate() {
+        match super::stored_functions::unloaded_export(name, &mut loaded_cache) {
+            Some((package, export)) => unloaded.entry(package).or_default().push((index, export)),
+            None => in_r.push((index, name)),
+        }
+    }
+
+    for (package, entries) in unloaded {
+        let exports: Vec<&str> = entries.iter().map(|(_, export)| *export).collect();
+        let kinds = super::stored_functions::exported_function_kinds(package, &exports);
+        for ((index, _), kind) in entries.iter().zip(kinds) {
+            result[*index] = kind == super::stored_functions::FunctionKind::Function;
+        }
+    }
+
+    if !in_r.is_empty() {
+        let r_names: Vec<&str> = in_r.iter().map(|(_, name)| *name).collect();
+        let checked = check_if_functions_in_r(&r_names)?;
+        for ((index, _), is_function) in in_r.iter().zip(checked) {
+            result[*index] = is_function;
+        }
+    }
+    Ok(result)
+}
+
+/// Check names with R in a single call, evaluating only lookups.
+fn check_if_functions_in_r(names: &[&str]) -> HarpResult<Vec<bool>> {
     if names.is_empty() {
         return Ok(vec![]);
     }
