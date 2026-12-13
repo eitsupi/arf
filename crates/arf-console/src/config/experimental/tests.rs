@@ -151,6 +151,48 @@ packages = ["stats"]"#,
 }
 
 #[test]
+fn test_parse_static_exports_config_independently_of_formals() {
+    let toml_str = r#"
+[experimental.r_completion.static.exports]
+mode = "prefer-static"
+
+[experimental.r_completion.static.exports.exclusions]
+packages = ["ggplot2"]
+"#;
+    let config: crate::config::Config = toml::from_str(toml_str).unwrap();
+    let r#static = &config.experimental.r_completion.r#static;
+    assert_eq!(r#static.exports.mode, StaticExportsMode::PreferStatic);
+    assert_eq!(r#static.exports.exclusions.packages, vec!["ggplot2"]);
+    assert_eq!(
+        r#static.formals.mode,
+        StaticFormalsMode::Off,
+        "enabling exports must not enable formals"
+    );
+    assert!(r#static.formals.exclusions.packages.is_empty());
+
+    let config: crate::config::Config = toml::from_str(
+        r#"[experimental.r_completion.static.formals]
+mode = "prefer-static""#,
+    )
+    .unwrap();
+    assert_eq!(
+        config.experimental.r_completion.r#static.exports.mode,
+        StaticExportsMode::Off,
+        "static exports must remain opt-in"
+    );
+
+    let serialized = toml::to_string(&config).unwrap();
+    assert!(serialized.contains("[experimental.r_completion.static.exports]"));
+    assert!(
+        toml::from_str::<crate::config::Config>(
+            r#"[experimental.r_completion.static.exports]
+mode = "prefer_static""#
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn test_static_formals_rejects_invalid_modes() {
     for mode in [r#""static-only""#, r#""prefer_static""#, "true"] {
         let source = format!(

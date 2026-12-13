@@ -28,3 +28,41 @@ fn fuzzy_namespace_completion_offers_lazy_data() -> Result<()> {
         terminal.quit()
     })
 }
+
+/// With static exports, `pkg::` completion lists names from installed
+/// metadata without loading the namespace, in both the prefix and the fuzzy
+/// path. Candidates of a namespace that is not loaded get no parentheses.
+#[test]
+fn static_exports_complete_without_loading_namespace() -> Result<()> {
+    for fuzzy in [false, true] {
+        let builder = Terminal::builder(format!("static-exports-fuzzy-{fuzzy}"))
+            .config(format!(
+                "{DEFAULT_CONFIG}[experimental.r_completion]\nfuzzy = {fuzzy}\n\
+                 [experimental.r_completion.static.exports]\nmode = \"prefer-static\"\n"
+            ))
+            .args(["--no-banner", "--no-auto-match"]);
+        run_case_with(builder, |terminal| {
+            terminal.wait_for_first_prompt()?;
+            terminal.write("quote(splines::interpSpl")?;
+            terminal.key("Tab")?;
+            terminal.wait_for("static candidate is offered", |state, _| {
+                state
+                    .text
+                    .lines()
+                    .any(|line| line.trim() == "splines::interpSpline")
+            })?;
+            terminal.key("Enter")?;
+            terminal.wait_for("static candidate is accepted", |_, line| {
+                line.trim_end().ends_with("quote(splines::interpSpline")
+            })?;
+            terminal.submit(")", "splines::interpSpline", PROMPT)?;
+            terminal.submit(
+                r#"cat("splines loaded:", isNamespaceLoaded("splines"), "\n")"#,
+                "splines loaded: FALSE",
+                PROMPT,
+            )?;
+            terminal.quit()
+        })?;
+    }
+    Ok(())
+}

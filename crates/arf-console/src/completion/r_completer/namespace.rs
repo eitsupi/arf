@@ -224,6 +224,19 @@ impl RCompleter {
             return;
         }
 
+        // `pkg::` names from installed metadata, without loading the
+        // namespace, when the policy allows and the metadata is complete.
+        if !triple_colon
+            && let Some(names) =
+                arf_harp::completion::namespace_names_with_policy(pkg, &self.static_exports)
+        {
+            let lazydata_only = names.lazydata_only.iter().cloned().collect();
+            let mut exports = names.exports;
+            exports.extend(names.lazydata_only);
+            self.store_namespace_exports(pkg, triple_colon, exports, lazydata_only);
+            return;
+        }
+
         // Fetch from R
         let exports =
             arf_harp::completion::get_namespace_exports(pkg, triple_colon).unwrap_or_default();

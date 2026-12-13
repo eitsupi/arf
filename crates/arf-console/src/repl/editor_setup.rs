@@ -128,19 +128,34 @@ impl Repl {
                     .functions
                     .clone(),
             };
-            let completer = Box::new(CombinedCompleter::with_settings_full_and_static_formals(
-                self.config.completion.timeout_ms,
-                self.config.completion.debounce_ms,
-                self.config.completion.auto_paren_limit,
-                self.r_source_status.switch_available(),
-                self.config.experimental.r_completion.fuzzy,
-                self.config
-                    .experimental
-                    .r_completion
-                    .package_functions
-                    .clone(),
-                static_formals,
-            ));
+            let exports_config = &self.config.experimental.r_completion.r#static.exports;
+            let static_exports = arf_harp::completion::StaticExportsPolicy {
+                mode: match exports_config.mode {
+                    crate::config::StaticExportsMode::Off => {
+                        arf_harp::completion::StaticExportsMode::Off
+                    }
+                    crate::config::StaticExportsMode::PreferStatic => {
+                        arf_harp::completion::StaticExportsMode::PreferStatic
+                    }
+                },
+                excluded_packages: exports_config.exclusions.packages.clone(),
+            };
+            let completer = Box::new(
+                CombinedCompleter::with_settings_full_and_static_formals(
+                    self.config.completion.timeout_ms,
+                    self.config.completion.debounce_ms,
+                    self.config.completion.auto_paren_limit,
+                    self.r_source_status.switch_available(),
+                    self.config.experimental.r_completion.fuzzy,
+                    self.config
+                        .experimental
+                        .r_completion
+                        .package_functions
+                        .clone(),
+                    static_formals,
+                )
+                .with_static_exports(static_exports),
+            );
             line_editor = line_editor.with_completer(completer);
 
             // Set up completion menu with height limit for better UX

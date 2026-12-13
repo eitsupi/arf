@@ -126,6 +126,12 @@ mode = "off"
 packages = []
 functions = []
 
+[experimental.r_completion.static.exports]
+mode = "off"
+
+[experimental.r_completion.static.exports.exclusions]
+packages = []
+
 [experimental.r_help]
 viewer = "r"
 

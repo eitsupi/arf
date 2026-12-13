@@ -16,7 +16,7 @@ pub use completion::CompletionConfig;
 pub use editor::{AutoSuggestions, EditorConfig, EditorMode};
 pub use experimental::{
     ExperimentalConfig, HistoryForgetConfig, PromptDurationConfig, RSourceOverride, SpinnerConfig,
-    StaticFormalsMode,
+    StaticExportsMode, StaticFormalsMode,
 };
 #[allow(unused_imports)]
 pub use experimental::{HelpViewer, RHelpConfig};

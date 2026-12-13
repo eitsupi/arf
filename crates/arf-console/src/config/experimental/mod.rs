@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
 
-pub use completion::StaticFormalsMode;
 use completion::{RCompletionConfig, ShellCompletionConfig};
+pub use completion::{StaticExportsMode, StaticFormalsMode};
 use prompt::SpinnerConfigSchema;
 pub use prompt::{PromptDurationConfig, SpinnerConfig};
 pub use r_source::RSourceOverride;

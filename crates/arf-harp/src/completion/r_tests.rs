@@ -151,3 +151,165 @@ fn experimental_static_first_hit_and_fallback() {
         },
     );
 }
+
+/// Compare static `pkg::` candidates with R's for representative packages,
+/// measure latency and R evaluations, and check that neither listing nor
+/// the function check loads a namespace.
+#[test]
+#[ignore = "requires an installed R package corpus"]
+fn static_exports_match_r_without_loading_namespaces() {
+    with_r_in_subprocess(
+        concat!(
+            module_path!(),
+            "::static_exports_match_r_without_loading_namespaces"
+        ),
+        || {
+            use super::{
+                StaticExportsMode, StaticExportsPolicy, get_completions_with_policies,
+                namespace_names,
+            };
+            use crate::eval_string;
+
+            lib_paths::populate_lib_paths().expect("R library paths should be available");
+            let is_loaded = |package: &str| {
+                let value = eval_string(&format!(r#"invisible(isNamespaceLoaded("{package}"))"#))
+                    .expect("isNamespaceLoaded should succeed");
+                let lib = arf_libr::r_library().unwrap();
+                unsafe { *(lib.logical)(value.sexp()) == 1 }
+            };
+            let installed = |package: &str| {
+                let value = eval_string(&format!(
+                    r#"invisible(nzchar(system.file(package = "{package}")))"#
+                ))
+                .expect("system.file should succeed");
+                let lib = arf_libr::r_library().unwrap();
+                unsafe { *(lib.logical)(value.sexp()) == 1 }
+            };
+
+            // The full completion path for a package that is not loaded yet;
+            // run first, before R listings below load namespaces.
+            assert!(
+                installed("ggplot2") && !is_loaded("ggplot2"),
+                "ggplot2 must be installed and not loaded"
+            );
+            {
+                let policy = StaticExportsPolicy {
+                    mode: StaticExportsMode::PreferStatic,
+                    excluded_packages: vec![],
+                };
+                let line = "ggplot2::geom_po";
+                let before = r_evaluation_count();
+                let completions = get_completions_with_policies(
+                    line,
+                    line.len(),
+                    1_000,
+                    &StaticFormalsPolicy::off(),
+                    &policy,
+                )
+                .expect("completion should succeed");
+                assert_eq!(
+                    r_evaluation_count(),
+                    before,
+                    "static completion must not evaluate R"
+                );
+                assert_eq!(completions.origin, CandidateOrigin::StaticExports);
+                assert!(
+                    completions
+                        .candidates
+                        .iter()
+                        .any(|c| c == "ggplot2::geom_point"),
+                    "{:?}",
+                    completions.candidates
+                );
+                let names: Vec<&str> = completions.candidates.iter().map(String::as_str).collect();
+                let functions = check_if_functions(&names).expect("function check should succeed");
+                assert!(
+                    functions.iter().all(|f| !f),
+                    "unloaded namespace gets no parentheses"
+                );
+                assert!(
+                    !is_loaded("ggplot2"),
+                    "the function check must not load ggplot2"
+                );
+
+                let excluded = StaticExportsPolicy {
+                    excluded_packages: vec!["ggplot2".to_owned()],
+                    ..policy
+                };
+                let completions = get_completions_with_policies(
+                    line,
+                    line.len(),
+                    1_000,
+                    &StaticFormalsPolicy::off(),
+                    &excluded,
+                )
+                .expect("R completion should succeed");
+                assert_eq!(completions.origin, CandidateOrigin::R, "exclusions use R");
+            }
+            let packages = [
+                "base", "stats", "utils", "datasets", "methods", "ggplot2", "dplyr", "polars",
+                "R6", "rlang", "tibble", "purrr", "S7",
+            ];
+            let mut static_hits = 0;
+            for package in packages {
+                if !installed(package) {
+                    eprintln!("{package}: not installed");
+                    continue;
+                }
+                let loaded_before = is_loaded(package);
+                let before = r_evaluation_count();
+                let start = std::time::Instant::now();
+                let names = namespace_names(package);
+                let elapsed = start.elapsed();
+                assert_eq!(
+                    r_evaluation_count(),
+                    before,
+                    "{package}: static listing must not evaluate R"
+                );
+                let Ok(names) = names else {
+                    eprintln!("{package}: falls back to R ({:?})", names.unwrap_err().0);
+                    continue;
+                };
+                static_hits += 1;
+                assert_eq!(
+                    is_loaded(package),
+                    loaded_before,
+                    "{package}: static listing must not load the namespace"
+                );
+
+                let r_start = std::time::Instant::now();
+                let value = eval_string(&format!(
+                    r#"invisible(sort(unique(c(getNamespaceExports("{package}"),
+                        ls(getNamespaceInfo("{package}", "lazydata"), all.names = TRUE)))))"#
+                ))
+                .expect("R listing should succeed");
+                let r_elapsed = r_start.elapsed();
+                let lib = arf_libr::r_library().unwrap();
+                let r_names: Vec<String> = unsafe {
+                    (0..(lib.rf_xlength)(value.sexp()))
+                        .map(|i| {
+                            let elt = (lib.string_elt)(value.sexp(), i);
+                            std::ffi::CStr::from_ptr((lib.r_charsxp)(elt))
+                                .to_string_lossy()
+                                .into_owned()
+                        })
+                        .collect()
+                };
+                let mut static_names: Vec<String> = names.names().map(str::to_owned).collect();
+                static_names.sort();
+                eprintln!(
+                    "{package}: static {} names in {elapsed:?} (namespace loaded before: {loaded_before}); R {} names in {r_elapsed:?}",
+                    static_names.len(),
+                    r_names.len()
+                );
+                let mut r_sorted = r_names.clone();
+                r_sorted.sort();
+                assert_eq!(
+                    static_names, r_sorted,
+                    "{package}: static and R names differ"
+                );
+            }
+            assert!(static_hits > 0, "at least one package should be static");
+        },
+    );
+}

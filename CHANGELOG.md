@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Experimental:** `[experimental.r_completion.static.exports]` lists `pkg::` completions from installed package metadata, including lazy-loaded datasets, without loading the namespace.
+
 ### Changed
 
 - Prebuilt GNU/Linux binaries for x86_64 and ARM64 now support glibc 2.28 and later (#542).

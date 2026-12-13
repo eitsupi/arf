@@ -47,6 +47,8 @@ pub struct RCompleter {
     package_functions: Vec<String>,
     /// Runtime policy for installed-package static formal completion.
     static_formals: arf_harp::completion::StaticFormalsPolicy,
+    /// Runtime policy for static `pkg::` candidates.
+    static_exports: arf_harp::completion::StaticExportsPolicy,
     /// Per-package cache of namespace exports.
     namespace_cache: HashMap<String, NamespaceExportCache>,
     /// Debounce cache for fuzzy namespace completion results.
@@ -64,6 +66,7 @@ impl RCompleter {
             fuzzy_namespace: false,
             package_functions: vec!["library".to_string(), "require".to_string()],
             static_formals: arf_harp::completion::StaticFormalsPolicy::off(),
+            static_exports: arf_harp::completion::StaticExportsPolicy::off(),
             namespace_cache: HashMap::new(),
             namespace_fuzzy_cache: None,
         }
@@ -86,9 +89,19 @@ impl RCompleter {
             fuzzy_namespace,
             package_functions,
             static_formals,
+            static_exports: arf_harp::completion::StaticExportsPolicy::off(),
             namespace_cache: HashMap::new(),
             namespace_fuzzy_cache: None,
         }
+    }
+
+    /// Use installed package metadata for `pkg::` candidates as `policy` allows.
+    pub fn with_static_exports(
+        mut self,
+        policy: arf_harp::completion::StaticExportsPolicy,
+    ) -> Self {
+        self.static_exports = policy;
+        self
     }
 
     /// Check if the new token extends the cached token (prefix extension).
@@ -254,11 +267,12 @@ impl RCompleter {
             self.filter_cached(&token)
         } else {
             // Fetch fresh completions using the configured static/R policy.
-            let fresh = match arf_harp::completion::get_completions_with_policy(
+            let fresh = match arf_harp::completion::get_completions_with_policies(
                 line,
                 pos,
                 self.timeout_ms,
                 &self.static_formals,
+                &self.static_exports,
             ) {
                 Ok(c) => c,
                 Err(_) => {

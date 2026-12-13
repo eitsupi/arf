@@ -50,6 +50,44 @@ pub struct RCompletionConfig {
 pub struct StaticCompletionConfig {
     /// Static inspection mode for qualified-call formal completion.
     pub formals: StaticFormalsConfig,
+    /// Static `pkg::` candidates from installed package metadata.
+    pub exports: StaticExportsConfig,
+}
+
+/// Configuration for static `pkg::` candidates.
+///
+/// When enabled, `pkg::` completion lists the package's declared exports
+/// and lazy-loaded datasets from its installed files instead of asking R,
+/// so the namespace is not loaded. Packages whose exports cannot be listed
+/// completely this way (export patterns, S4 exports, unreadable metadata)
+/// still use R. Function candidates of a package whose namespace is not
+/// loaded are offered without parentheses.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct StaticExportsConfig {
+    /// Whether static candidates are disabled or preferred over R completion.
+    pub mode: StaticExportsMode,
+    /// Packages that must use the R completion oracle.
+    pub exclusions: StaticExportsExclusions,
+}
+
+/// Static `pkg::` candidate modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum StaticExportsMode {
+    /// Use the existing R completion oracle only.
+    #[default]
+    Off,
+    /// Prefer installed package metadata and fall back to R.
+    PreferStatic,
+}
+
+/// Exclusions from static `pkg::` candidates.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct StaticExportsExclusions {
+    /// Package names to exclude (case-sensitive exact matches).
+    pub packages: Vec<String>,
 }
 
 /// Configuration for installed-package static formal completion.
