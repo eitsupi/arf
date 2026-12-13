@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, arf now exits with an error suggesting a deeper location when `arf.exe` is too close to the drive root (e.g. `D:\arf\arf.exe`), instead of R showing an "Installation problem" dialog (#558, #559).
+
 ## [0.7.3-rc.2] - 2026-12-13
 
 ### Added

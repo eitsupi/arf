@@ -465,6 +465,11 @@ fn run() -> Result<()> {
                 (true, capture_runtime_r_home(pre_init_dir.as_deref()))
             }
             Err(e) => {
+                // The fix is to move arf, so starting without R would only
+                // hide the error message.
+                if matches!(e, arf_libr::RError::ExecutablePathTooShallow { .. }) {
+                    return Err(anyhow::Error::new(e).context("Failed to initialize R"));
+                }
                 match r_source_status {
                     config::RSourceStatus::Pixi { .. } => {
                         return Err(anyhow::Error::new(e)

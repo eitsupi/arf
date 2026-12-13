@@ -168,7 +168,12 @@ pub fn write_executable(path: &Path, contents: impl AsRef<[u8]>) -> std::io::Res
 /// An `arf` command which ignores R-selection, history and config variables
 /// inherited from the developer's or CI's environment.
 pub fn sanitized_arf_command() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_arf"));
+    sanitized_arf_command_at(Path::new(env!("CARGO_BIN_EXE_arf")))
+}
+
+/// Like [`sanitized_arf_command`], for a copy of arf at `program`.
+pub fn sanitized_arf_command_at(program: &Path) -> Command {
+    let mut command = Command::new(program);
     for variable in [
         "ARF_R_HOME",
         "ARF_R_VERSION",
