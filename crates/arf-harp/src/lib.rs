@@ -3,6 +3,7 @@
 //! This crate provides safe Rust wrappers around R's SEXP objects,
 //! including automatic protection and type-safe access.
 
+pub mod binding;
 pub mod completion;
 pub mod conditions;
 pub mod embedding_api;
