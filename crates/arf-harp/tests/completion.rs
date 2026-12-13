@@ -157,6 +157,75 @@ fn test_check_if_functions_classifies_names() {
     });
 }
 
+/// Completion candidates such as `length<-.difftime` parse as assignments
+/// (`length <- .difftime`). Function detection must never run them, so it
+/// neither creates nor overwrites bindings in the global environment, while
+/// names, namespace access, `$` and `@` members are still classified.
+///
+/// Only a single expression in the allowlisted lookup forms may be
+/// evaluated: an assignment inside an index or a later expression must be
+/// rejected as a whole, not just skipped.
+#[test]
+fn test_check_if_functions_never_runs_assignments() {
+    with_r!(test_check_if_functions_never_runs_assignments, {
+        eval_string_with_visibility(
+            r#"
+            units <- "user units"
+            .arf_ns_list <- list(a = list(fun = mean, value = 1))
+            setClass("ArfSlots", representation(fun = "function", value = "numeric"))
+            .arf_s4 <- new("ArfSlots", fun = mean, value = 1)
+            invisible(NULL)
+            "#,
+        )
+        .expect("fixture setup should succeed");
+
+        let names = vec![
+            "length<-.difftime",
+            "length<-.Date",
+            "names<-.POSIXlt",
+            "units<-.difftime",
+            "print",
+            "base::print",
+            "base:::print.default",
+            ".arf_ns_list$a$fun",
+            ".arf_ns_list[[1]]$fun",
+            ".arf_ns_list[[1]]$value",
+            ".arf_s4@fun",
+            ".arf_s4@value",
+            ".arf_ns_list[[units <- 2]]$fun",
+            ".arf_ns_list[length <- 1]",
+            "print; names <- 1",
+            "print\nunits <- 3",
+        ];
+        let result = arf_harp::completion::check_if_functions(&names).expect("should succeed");
+        assert_eq!(
+            result,
+            vec![
+                false, false, false, false, // replacement-method names
+                true, true, true, // names and namespace access
+                true, true, false, // `$` members, also after `[[`
+                true, false, // `@` slots
+                false, false, // assignments inside an index
+                // Several expressions, even if the first is a function
+                false, false,
+            ]
+        );
+
+        eval_string_with_visibility(
+            r#"
+            if (exists("length", envir = globalenv(), inherits = FALSE) ||
+                exists("names", envir = globalenv(), inherits = FALSE)) {
+                stop("function detection created a global binding")
+            }
+            if (!identical(units, "user units")) {
+                stop("function detection overwrote a global binding")
+            }
+            "#,
+        )
+        .expect("function detection must not run assignments");
+    });
+}
+
 /// Function detection for `$` members must not force active bindings, which
 /// may be expensive or have side effects, while still detecting regular and
 /// `$`-method-provided function members.
