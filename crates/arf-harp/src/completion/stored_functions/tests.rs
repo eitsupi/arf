@@ -118,8 +118,7 @@ fn classifies_exports_of_an_unloaded_package_by_name() {
 }
 
 /// Function detection classifies `pkg::name` of a namespace that is not
-/// loaded without R, and leaves loaded namespaces and non-syntactic names
-/// to R.
+/// loaded without R, and non-syntactic names are never functions.
 #[test]
 fn check_if_functions_uses_stored_kinds_for_unloaded_namespaces() {
     with_r_in_subprocess(
@@ -145,7 +144,11 @@ fn check_if_functions_uses_stored_kinds_for_unloaded_namespaces() {
             let before = r_evaluation_count();
             let result = check_if_functions(&mixed).expect("function check should succeed");
             assert_eq!(result, vec![true, true, false, false]);
-            assert_eq!(r_evaluation_count() - before, 1, "one R call for the rest");
+            assert_eq!(
+                r_evaluation_count(),
+                before,
+                "loaded namespaces are read without R as well"
+            );
 
             eval_string(
                 r#"if (isNamespaceLoaded("fixpkg")) stop("fixpkg was loaded"); invisible(NULL)"#,
@@ -211,6 +214,146 @@ fn classifies_unforced_code_database_promises() {
             }
             assert_eq!(r_evaluation_count(), before, "no R evaluation");
             let _ = lib;
+        },
+    );
+}
+
+/// Names, `pkg::name` and `pkg:::name` are classified by reading bindings:
+/// nothing is evaluated, no promise is forced, no active binding is called,
+/// no namespace is loaded, and the first binding found decides.
+#[test]
+fn check_if_functions_never_evaluates_names() {
+    with_r_in_subprocess(
+        concat!(module_path!(), "::check_if_functions_never_evaluates_names"),
+        || {
+            lib_paths::populate_lib_paths().expect("library paths should be readable");
+            eval_string(
+                r#"
+                .arf_forced <- 0L
+                arf_fun <- function() NULL
+                arf_value <- 1L
+                delayedAssign("arf_promise", {
+                    .arf_forced <<- .arf_forced + 1L
+                    function() NULL
+                })
+                delayedAssign("arf_forced_promise", function() NULL)
+                invisible(arf_forced_promise)
+                makeActiveBinding("arf_active", function() {
+                    .arf_forced <<- .arf_forced + 1L
+                    function() NULL
+                }, globalenv())
+                # A global value masks the base function of the same name.
+                nchar <- 1L
+                arf_attached <- new.env()
+                arf_attached$arf_attached_fun <- function() NULL
+                delayedAssign("arf_attached_promise", {
+                    .arf_forced <<- .arf_forced + 1L
+                    function() NULL
+                }, assign.env = arf_attached)
+                attach(arf_attached, name = "arf_attached")
+                autoload("arf_autoloaded", "splines")
+                if (isNamespaceLoaded("splines")) stop("splines should not be loaded yet")
+                invisible(NULL)
+                "#,
+            )
+            .expect("fixture setup should succeed");
+
+            let cases = [
+                ("arf_fun", true),
+                ("arf_value", false),
+                ("arf_promise", false),
+                ("arf_forced_promise", true),
+                ("arf_active", false),
+                ("nchar", false),
+                ("base::nchar", true),
+                ("paste", true),
+                ("arf_attached_fun", true),
+                ("arf_attached_promise", false),
+                ("arf_autoloaded", false),
+                // Lazy-loaded functions of an attached package.
+                ("arima", true),
+                ("stats::arima", true),
+                ("stats:::arima", true),
+                ("stats::.not_exported", false),
+                ("stats:::.not_bound", false),
+                ("base::pi", false),
+                // Lazy data, attached and through `::`.
+                ("mtcars", false),
+                ("datasets::mtcars", false),
+                ("splines::interpSpline", true),
+                ("splines:::interpSpline", false),
+                ("arf_absent", false),
+                ("if", false),
+                ("%in%", false),
+            ];
+            let names: Vec<&str> = cases.iter().map(|(name, _)| *name).collect();
+            let before = r_evaluation_count();
+            let result = check_if_functions(&names).expect("function check should succeed");
+            assert_eq!(r_evaluation_count(), before, "names need no R evaluation");
+            for ((name, expected), actual) in cases.iter().zip(result) {
+                assert_eq!(actual, *expected, "{name}");
+            }
+
+            let lib = arf_libr::r_library().unwrap();
+            let delayed = |env_code: &str, name: &str| {
+                let env = eval_string(env_code).expect("environment").sexp();
+                matches!(
+                    unsafe { inspect_binding(env, name) },
+                    Ok(BindingState::Delayed { .. })
+                )
+            };
+            assert!(delayed(
+                r#"invisible(as.environment("package:datasets"))"#,
+                "mtcars"
+            ));
+            assert!(delayed(
+                r#"invisible(getNamespaceInfo("datasets", "lazydata"))"#,
+                "mtcars"
+            ));
+            assert!(delayed(
+                r#"invisible(as.environment("package:stats"))"#,
+                "arima"
+            ));
+            assert!(delayed(r#"invisible(asNamespace("stats"))"#, "arima"));
+            let _ = lib;
+            eval_string(
+                r#"
+                if (!identical(.arf_forced, 0L)) stop("a binding was evaluated")
+                if (isNamespaceLoaded("splines")) stop("splines was loaded")
+                invisible(NULL)
+                "#,
+            )
+            .expect("no binding may be evaluated and no namespace loaded");
+        },
+    );
+}
+
+/// A re-export of a loaded namespace resolves through its imports, as
+/// `pkg::name` does in R. Skipped when purrr is not installed.
+#[test]
+fn check_if_functions_resolves_reexports_of_loaded_namespaces() {
+    with_r_in_subprocess(
+        concat!(
+            module_path!(),
+            "::check_if_functions_resolves_reexports_of_loaded_namespaces"
+        ),
+        || {
+            lib_paths::populate_lib_paths().expect("library paths should be readable");
+            let installed = eval_string(
+                r#"invisible(requireNamespace("purrr", quietly = TRUE) &&
+                    !exists("is_character", envir = asNamespace("purrr"), inherits = FALSE))"#,
+            )
+            .expect("requireNamespace should succeed");
+            let lib = arf_libr::r_library().unwrap();
+            if unsafe { *(lib.logical)(installed.sexp()) } != 1 {
+                eprintln!("purrr with the is_character re-export is not installed; skipped");
+                return;
+            }
+            let before = r_evaluation_count();
+            let result = check_if_functions(&["purrr::is_character", "purrr::map"])
+                .expect("function check should succeed");
+            assert_eq!(r_evaluation_count(), before, "no R evaluation");
+            assert_eq!(result, vec![true, true]);
         },
     );
 }

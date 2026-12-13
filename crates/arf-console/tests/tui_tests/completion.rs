@@ -68,3 +68,45 @@ fn static_exports_complete_without_loading_namespace() -> Result<()> {
     }
     Ok(())
 }
+
+/// Completing a name bound to an unforced promise, in an attached
+/// environment, leaves the promise unforced, with and without fuzzy
+/// namespace completion.
+#[test]
+fn completion_does_not_force_promises() -> Result<()> {
+    for fuzzy in [false, true] {
+        let builder = Terminal::builder(format!("unforced-promise-fuzzy-{fuzzy}"))
+            .config(format!(
+                "{DEFAULT_CONFIG}[experimental.r_completion]\nfuzzy = {fuzzy}\n"
+            ))
+            .args(["--no-banner", "--no-auto-match"]);
+        run_case_with(builder, |terminal| {
+            terminal.wait_for_first_prompt()?;
+            terminal.submit(
+                r#"arf_forced <- FALSE; arf_env <- new.env(); delayedAssign("arfprobe_value", { arf_forced <<- TRUE; function() NULL }, assign.env = arf_env); attach(arf_env, name = "arfprobe"); cat("ready\n")"#,
+                "ready",
+                PROMPT,
+            )?;
+            terminal.write("quote(arfprobe_val")?;
+            terminal.key("Tab")?;
+            terminal.wait_for("promise name is offered", |state, _| {
+                state
+                    .text
+                    .lines()
+                    .any(|line| line.trim() == "arfprobe_value")
+            })?;
+            terminal.key("Enter")?;
+            terminal.wait_for("promise name is completed", |_, line| {
+                line.trim_end().ends_with("quote(arfprobe_value")
+            })?;
+            terminal.submit(")", "arfprobe_value", PROMPT)?;
+            terminal.submit(
+                r#"cat("forced:", arf_forced, "\n")"#,
+                "forced: FALSE",
+                PROMPT,
+            )?;
+            terminal.quit()
+        })?;
+    }
+    Ok(())
+}

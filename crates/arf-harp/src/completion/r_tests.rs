@@ -140,8 +140,8 @@ fn experimental_static_first_hit_and_fallback() {
                         after_functions.saturating_sub(after_completion),
                         after_functions.saturating_sub(before),
                     ],
-                    [1, 1, 1, 3],
-                    "fallback wrapper sequence must be token=1, completion=1, function-check=1: {unsupported}"
+                    [1, 1, 0, 2],
+                    "fallback wrapper sequence must be token=1, completion=1, function-check=0: {unsupported}"
                 );
                 assert_eq!(
                     actual.candidates, expected,

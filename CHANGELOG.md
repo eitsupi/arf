@@ -9,6 +9,7 @@
 ### Changed
 
 - Prebuilt GNU/Linux binaries for x86_64 and ARM64 now support glibc 2.28 and later (#542).
+- Tab completion no longer evaluates plain names, `pkg::name` or `pkg:::name` candidates to decide whether to add parentheses, so it no longer forces promises (such as lazy-loaded data and autoloads) or active bindings. Functions from installed packages still get parentheses, but other values that have not been evaluated yet are completed without them.
 
 ### Removed
 
