@@ -1,6 +1,7 @@
 use super::*;
 use crate::eval_string;
 use crate::test_support::with_r_in_subprocess;
+use std::ffi::CString;
 
 /// Every strategy the running R supports, so newer R versions also check
 /// that the fallbacks agree with `R_GetBindingType`.
@@ -22,6 +23,13 @@ fn strategies(lib: &RLibrary) -> Vec<Strategy> {
 unsafe fn global(lib: &RLibrary, name: &str) -> SEXP {
     let name = CString::new(name).unwrap();
     unsafe { (lib.rf_findvar_in_frame)(*lib.r_globalenv, (lib.rf_install)(name.as_ptr())) }
+}
+
+unsafe fn scalar_real(lib: &RLibrary, value: SEXP) -> f64 {
+    unsafe {
+        assert_eq!((lib.rf_typeof)(value), SexpType::RealSxp as i32);
+        *(lib.real)(value)
+    }
 }
 
 unsafe fn scalar_integer(lib: &RLibrary, value: SEXP) -> i32 {
@@ -144,6 +152,190 @@ fn inspect_binding_distinguishes_states_without_evaluating() {
                 "#,
             )
             .expect("inspection must not evaluate bindings");
+        },
+    );
+}
+
+#[test]
+fn inspect_binding_rejects_names_r_cannot_install() {
+    with_r_in_subprocess(
+        concat!(
+            module_path!(),
+            "::inspect_binding_rejects_names_r_cannot_install"
+        ),
+        || {
+            let lib = r_library().unwrap();
+            let longest = "a".repeat(MAX_NAME_BYTES);
+            let too_long = "a".repeat(MAX_NAME_BYTES + 1);
+            unsafe {
+                for strategy in strategies(lib) {
+                    let inspect =
+                        |name: &str| inspect_binding_with(lib, *lib.r_globalenv, name, strategy);
+                    for name in ["", too_long.as_str(), "a\0b"] {
+                        assert!(
+                            matches!(inspect(name), Err(HarpError::TypeMismatch { .. })),
+                            "{strategy:?}: name of {} bytes must be rejected",
+                            name.len()
+                        );
+                    }
+                    assert_eq!(
+                        inspect(&longest).unwrap(),
+                        BindingState::Unbound,
+                        "{strategy:?}"
+                    );
+                }
+            }
+            eval_string("invisible(NULL)").expect("R must still be usable");
+        },
+    );
+}
+
+/// Non-ASCII names match what R binds for the same string, also when the
+/// string R used was not UTF-8.
+#[test]
+fn inspect_binding_matches_non_ascii_names() {
+    with_r_in_subprocess(
+        concat!(module_path!(), "::inspect_binding_matches_non_ascii_names"),
+        || {
+            eval_string(
+                r#"
+                .arf_env <- new.env()
+                assign("été", 1L, envir = .arf_env)
+                assign("日本", 2L, envir = .arf_env)
+                assign(iconv("naïve", "UTF-8", "latin1"), 3L, envir = .arf_env)
+                invisible(NULL)
+                "#,
+            )
+            .expect("fixture setup should succeed");
+            let lib = r_library().unwrap();
+            unsafe {
+                let env = global(lib, ".arf_env");
+                for strategy in strategies(lib) {
+                    for (name, expected) in [("été", 1), ("日本", 2), ("naïve", 3)] {
+                        match inspect_binding_with(lib, env, name, strategy).unwrap() {
+                            BindingState::Value(value) => {
+                                assert_eq!(scalar_integer(lib, value), expected)
+                            }
+                            other => panic!("{strategy:?}: {name}: {other:?}"),
+                        }
+                    }
+                    assert_eq!(
+                        inspect_binding_with(lib, env, "ete", strategy).unwrap(),
+                        BindingState::Unbound
+                    );
+                }
+            }
+        },
+    );
+}
+
+/// In a locale that cannot represent a name, R binds it under its
+/// `<U+XXXX>` escaped native form, and inspection finds the same binding.
+/// A name that becomes too long once escaped is an R error, returned as
+/// `Err` instead of unwinding through Rust.
+#[test]
+fn inspect_binding_converts_names_in_non_utf8_locale() {
+    with_r_in_subprocess(
+        concat!(
+            module_path!(),
+            "::inspect_binding_converts_names_in_non_utf8_locale"
+        ),
+        || {
+            eval_string(
+                r#"
+                invisible(Sys.setlocale("LC_CTYPE", "C"))
+                if (l10n_info()[["UTF-8"]]) stop("expected a non-UTF-8 locale")
+                .arf_env <- new.env()
+                assign("été", 1L, envir = .arf_env)
+                if (!identical(ls(.arf_env), "<U+00E9>t<U+00E9>")) stop("unexpected native name")
+                invisible(NULL)
+                "#,
+            )
+            .expect("fixture setup should succeed");
+            let lib = r_library().unwrap();
+            // 2 bytes in UTF-8, 8 bytes once escaped.
+            let expands = "é".repeat(MAX_NAME_BYTES / 4);
+            unsafe {
+                let env = global(lib, ".arf_env");
+                for strategy in strategies(lib) {
+                    match inspect_binding_with(lib, env, "été", strategy).unwrap() {
+                        BindingState::Value(value) => assert_eq!(scalar_integer(lib, value), 1),
+                        other => panic!("{strategy:?}: {other:?}"),
+                    }
+                    assert!(
+                        matches!(
+                            inspect_binding_with(lib, env, &expands, strategy),
+                            Err(HarpError::RError(_))
+                        ),
+                        "{strategy:?}: an over-long converted name must be an error"
+                    );
+                }
+            }
+            eval_string("invisible(NULL)").expect("R must still be usable");
+        },
+    );
+}
+
+/// Every strategy reports promise chains (created by `...`) and
+/// byte-compiled promise code the same way as `R_GetBindingType` and
+/// `R_DelayedBindingExpression`: the innermost promise decides, and
+/// expressions are never byte code.
+#[test]
+fn inspect_binding_follows_promise_chains_and_byte_code() {
+    with_r_in_subprocess(
+        concat!(
+            module_path!(),
+            "::inspect_binding_follows_promise_chains_and_byte_code"
+        ),
+        || {
+            eval_string(
+                r#"
+                .arf_evaluated <- 0L
+                bump <- function() assign(".arf_evaluated", .arf_evaluated + 1L, envir = globalenv())
+                frame <- function(x) environment()
+                compiled <- compiler::cmpfun(function() frame(bump() + 1))
+                .arf_byte_code <- compiled()
+                pass <- function(...) frame(...)
+                .arf_chain <- pass(bump() + 2)
+                force_then_pass <- function(...) { ..1; frame(...) }
+                .arf_chain_forced <- force_then_pass(3)
+                invisible(NULL)
+                "#,
+            )
+            .expect("fixture setup should succeed");
+            let lib = r_library().unwrap();
+            unsafe {
+                let byte_code = global(lib, ".arf_byte_code");
+                let chain = global(lib, ".arf_chain");
+                let chain_forced = global(lib, ".arf_chain_forced");
+                for strategy in strategies(lib) {
+                    match inspect_binding_with(lib, byte_code, "x", strategy).unwrap() {
+                        BindingState::Delayed { expr, env } => {
+                            assert!(is_call_to(lib, expr, "+"), "{strategy:?}: byte code expr");
+                            assert_eq!((lib.rf_typeof)(env), SexpType::EnvSxp as i32);
+                        }
+                        other => panic!("{strategy:?}: byte-compiled promise: {other:?}"),
+                    }
+                    match inspect_binding_with(lib, chain, "x", strategy).unwrap() {
+                        BindingState::Delayed { expr, env } => {
+                            assert!(is_call_to(lib, expr, "+"), "{strategy:?}: chain expr");
+                            assert_eq!(env, *lib.r_globalenv, "{strategy:?}: chain env");
+                        }
+                        other => panic!("{strategy:?}: promise chain: {other:?}"),
+                    }
+                    match inspect_binding_with(lib, chain_forced, "x", strategy).unwrap() {
+                        BindingState::Forced(value) => assert_eq!(scalar_real(lib, value), 3.0),
+                        other => panic!("{strategy:?}: forced promise chain: {other:?}"),
+                    }
+                }
+            }
+            eval_string(
+                r#"
+                if (!identical(.arf_evaluated, 0L)) stop("a promise was evaluated")
+                invisible(NULL)
+                "#,
+            )
+            .expect("inspection must not evaluate promises");
         },
     );
 }

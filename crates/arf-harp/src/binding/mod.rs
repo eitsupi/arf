@@ -10,20 +10,31 @@
 //! Older versions use the approach of ark's `harp::environment_iter`: check
 //! that the binding exists, rule out active bindings, read the frame value,
 //! and look inside promises with `PRVALUE`, `PRCODE`, and `PRENV`.
+//!
+//! Both approaches report promises the same way. A promise whose code is
+//! another promise (as `...` creates when passing arguments on) is followed
+//! to the innermost promise: it is [`BindingState::Forced`] when that
+//! promise has a value, and otherwise [`BindingState::Delayed`] with the
+//! innermost expression and environment. Byte-compiled promise code is
+//! reported as the expression it was compiled from.
 
 use crate::error::{HarpError, HarpResult};
-use crate::protect::RProtect;
-use arf_libr::{BindingType, RLibrary, SEXP, SexpType, r_library};
-use std::ffi::{CStr, CString};
+use crate::ffi::top_level_exec;
+use arf_libr::{BindingType, CE_UTF8, RLibrary, SEXP, SexpType, r_library};
+use std::ffi::{CStr, c_char, c_int};
 
 #[cfg(test)]
 mod tests;
 
+/// The longest symbol name R accepts, in bytes (R's `MAXIDSIZE`).
+const MAX_NAME_BYTES: usize = 10_000;
+
 /// The state of one binding in an environment frame.
 ///
 /// Returned R objects are not protected: they stay reachable through the
-/// binding while it is unchanged, so callers must protect them before
-/// running anything that could modify the environment or allocate.
+/// binding (or the promise it holds) while the binding is unchanged, so
+/// callers must protect them before running anything that could modify the
+/// environment or allocate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BindingState {
     /// The frame has no binding for the name.
@@ -73,6 +84,14 @@ impl Strategy {
 /// Inspect the binding of `name` in the frame of `env` (enclosing
 /// environments are not searched) without evaluating it.
 ///
+/// `name` is matched as R matches a name given as a string, for example by
+/// `get(name, envir = env, inherits = FALSE)`: it is converted to the
+/// native encoding, so in a non-UTF-8 locale characters it cannot represent
+/// become `<U+XXXX>` escapes. Names R cannot use as symbols (empty, longer
+/// than 10000 bytes, or containing a null byte) are rejected before calling
+/// R. Any R error during inspection, such as a name that becomes too long
+/// once converted, is returned as an error; R still prints its message.
+///
 /// # Safety
 /// Must be called on the R main thread with R initialized, and `env` must be
 /// a valid R object kept reachable by the caller.
@@ -87,23 +106,53 @@ unsafe fn inspect_binding_with(
     name: &str,
     strategy: Strategy,
 ) -> HarpResult<BindingState> {
-    let name_c = CString::new(name).map_err(|_| HarpError::TypeMismatch {
-        expected: "name without null bytes".to_string(),
-        actual: "name with null byte".to_string(),
-    })?;
+    validate_name(name)?;
+    let name_ptr = name.as_ptr().cast::<c_char>();
+    // At most `MAX_NAME_BYTES`, so it fits.
+    let name_len = name.len() as c_int;
 
+    // Every call below can raise an R error (allocation, encoding
+    // conversion), so they run under `R_ToplevelExec`. The closure owns
+    // nothing with a destructor, and `name` outlives the call.
     unsafe {
-        if !is_plain_environment(lib, env) {
-            return Ok(BindingState::Unknown);
-        }
-        let symbol = (lib.rf_install)(name_c.as_ptr());
+        top_level_exec(move || {
+            if !is_plain_environment(lib, env) {
+                return BindingState::Unknown;
+            }
+            let symbol = install_utf8(lib, name_ptr, name_len);
+            match strategy {
+                Strategy::BindingType => inspect_with_binding_type(lib, env, symbol),
+                Strategy::Frame {
+                    exists_var_in_frame,
+                } => inspect_with_frame(lib, env, symbol, exists_var_in_frame),
+            }
+        })
+    }
+}
 
-        match strategy {
-            Strategy::BindingType => inspect_with_binding_type(lib, env, symbol),
-            Strategy::Frame {
-                exists_var_in_frame,
-            } => inspect_with_frame(lib, env, symbol, &name_c, exists_var_in_frame),
-        }
+/// Reject names that `Rf_install` would raise an R error for.
+fn validate_name(name: &str) -> HarpResult<()> {
+    if name.is_empty() || name.len() > MAX_NAME_BYTES || name.contains('\0') {
+        return Err(HarpError::TypeMismatch {
+            expected: format!("a binding name of 1 to {MAX_NAME_BYTES} bytes without null bytes"),
+            actual: format!("a name of {} bytes", name.len()),
+        });
+    }
+    Ok(())
+}
+
+/// The symbol for a UTF-8 name, converted to the native encoding as R does
+/// for names given as strings. Symbols are never garbage collected.
+///
+/// # Safety
+/// `name` must point to `len` bytes of valid UTF-8 without null bytes. May
+/// raise an R error.
+unsafe fn install_utf8(lib: &RLibrary, name: *const c_char, len: c_int) -> SEXP {
+    unsafe {
+        let charsxp = (lib.rf_protect)((lib.rf_mkcharlence)(name, len, CE_UTF8));
+        let symbol = (lib.rf_installtrchar)(charsxp);
+        (lib.rf_unprotect)(1);
+        symbol
     }
 }
 
@@ -129,22 +178,18 @@ unsafe fn is_plain_environment(lib: &RLibrary, env: SEXP) -> bool {
     }
 }
 
-unsafe fn inspect_with_binding_type(
-    lib: &RLibrary,
-    env: SEXP,
-    symbol: SEXP,
-) -> HarpResult<BindingState> {
+unsafe fn inspect_with_binding_type(lib: &RLibrary, env: SEXP, symbol: SEXP) -> BindingState {
     let (Some(get_binding_type), Some(delayed_expr), Some(delayed_env), Some(get_var)) = (
         lib.r_get_binding_type,
         lib.r_delayed_binding_expression,
         lib.r_delayed_binding_environment,
         lib.r_get_var,
     ) else {
-        return Ok(BindingState::Unknown);
+        return BindingState::Unknown;
     };
 
     unsafe {
-        let state = match BindingType::from_raw(get_binding_type(symbol, env)) {
+        match BindingType::from_raw(get_binding_type(symbol, env)) {
             Some(BindingType::Unbound) => BindingState::Unbound,
             Some(BindingType::Value) => BindingState::Value((lib.rf_findvar_in_frame)(env, symbol)),
             Some(BindingType::Missing) => BindingState::Missing,
@@ -156,8 +201,7 @@ unsafe fn inspect_with_binding_type(
             Some(BindingType::Forced) => BindingState::Forced(get_var(symbol, env, 0)),
             Some(BindingType::Active) => BindingState::Active,
             None => BindingState::Unknown,
-        };
-        Ok(state)
+        }
     }
 }
 
@@ -165,65 +209,80 @@ unsafe fn inspect_with_frame(
     lib: &RLibrary,
     env: SEXP,
     symbol: SEXP,
-    name: &CStr,
     exists_var_in_frame: bool,
-) -> HarpResult<BindingState> {
+) -> BindingState {
     unsafe {
         // `R_BindingIsActive` raises an R error for a missing binding, so
         // existence must be established first.
         let exists = match lib.r_exists_var_in_frame {
             Some(exists) if exists_var_in_frame => exists(env, symbol) != 0,
-            _ => frame_has_name(lib, env, name),
+            _ => frame_has_symbol(lib, env, symbol),
         };
         if !exists {
-            return Ok(BindingState::Unbound);
+            return BindingState::Unbound;
         }
         // `Rf_findVarInFrame` would call an active binding's function.
         if (lib.r_binding_is_active)(symbol, env) != 0 {
-            return Ok(BindingState::Active);
+            return BindingState::Active;
         }
 
         let value = (lib.rf_findvar_in_frame)(env, symbol);
         if value == *lib.r_unboundvalue {
-            return Ok(BindingState::Unbound);
+            return BindingState::Unbound;
         }
         if value == *lib.r_missingarg {
-            return Ok(BindingState::Missing);
+            return BindingState::Missing;
         }
         if (lib.rf_typeof)(value) != SexpType::PromSxp as i32 {
-            return Ok(BindingState::Value(value));
+            return BindingState::Value(value);
         }
 
         let (Some(prvalue), Some(prcode), Some(prenv)) = (lib.prvalue, lib.prcode, lib.prenv)
         else {
-            return Ok(BindingState::Unknown);
+            return BindingState::Unknown;
         };
-        let forced = prvalue(value);
-        if forced != *lib.r_unboundvalue {
-            return Ok(BindingState::Forced(forced));
+        // Follow promises whose code is another promise. Forcing the outer
+        // promise would only read the inner one, so the first value found
+        // is the binding's value.
+        let mut promise = value;
+        loop {
+            let forced = prvalue(promise);
+            if forced != *lib.r_unboundvalue {
+                return BindingState::Forced(forced);
+            }
+            let code = prcode(promise);
+            if (lib.rf_typeof)(code) != SexpType::PromSxp as i32 {
+                return BindingState::Delayed {
+                    expr: (lib.r_bytecode_expr)(code),
+                    env: prenv(promise),
+                };
+            }
+            promise = code;
         }
-        Ok(BindingState::Delayed {
-            expr: prcode(value),
-            env: prenv(value),
-        })
     }
 }
 
-/// Whether the frame of `env` has a binding for `name`, by listing its names.
+/// Whether the frame of `env` has a binding for `symbol`, by listing its
+/// names.
 ///
-/// Listing reads only the names, so no binding is evaluated. Used where
+/// Listing reads only the names, so no binding is evaluated. Names are
+/// compared with the symbol's own name, both converted to UTF-8 by R, so the
+/// result agrees with `R_existsVarInFrame` in any locale. Used where
 /// `R_existsVarInFrame` is unavailable (before R 4.2.0).
-unsafe fn frame_has_name(lib: &RLibrary, env: SEXP, name: &CStr) -> bool {
-    let mut protect = RProtect::new();
+///
+/// # Safety
+/// May raise an R error.
+unsafe fn frame_has_symbol(lib: &RLibrary, env: SEXP, symbol: SEXP) -> bool {
     unsafe {
-        let names = protect.protect((lib.r_ls_internal3)(env, 1, 0));
-        let wanted = name.to_bytes();
+        let names = (lib.rf_protect)((lib.r_ls_internal3)(env, 1, 0));
         let vmax = (lib.vmaxget)();
+        let wanted = CStr::from_ptr((lib.rf_translatecharutf8)((lib.printname)(symbol)));
         let found = (0..(lib.rf_xlength)(names)).any(|i| {
             let elt = (lib.string_elt)(names, i);
-            CStr::from_ptr((lib.rf_translatecharutf8)(elt)).to_bytes() == wanted
+            CStr::from_ptr((lib.rf_translatecharutf8)(elt)) == wanted
         });
         (lib.vmaxset)(vmax);
+        (lib.rf_unprotect)(1);
         found
     }
 }

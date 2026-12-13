@@ -78,6 +78,14 @@ pub struct RLibrary {
 
     // Symbol installation
     pub rf_install: unsafe extern "C" fn(*const c_char) -> SEXP,
+    /// `Rf_installTrChar`: install the symbol for a CHARSXP, translating it
+    /// to the native encoding as R does for names given as strings.
+    pub rf_installtrchar: unsafe extern "C" fn(SEXP) -> SEXP,
+    /// `PRINTNAME`: the CHARSXP naming a symbol.
+    pub printname: unsafe extern "C" fn(SEXP) -> SEXP,
+    /// `R_BytecodeExpr`: the expression a byte-code object was compiled
+    /// from; any other object is returned unchanged.
+    pub r_bytecode_expr: unsafe extern "C" fn(SEXP) -> SEXP,
 
     // List construction
     pub rf_lcons: unsafe extern "C" fn(SEXP, SEXP) -> SEXP,
@@ -374,6 +382,9 @@ impl RLibrary {
 
             // Load symbol installation
             load_symbol!(rf_install, b"Rf_install\0");
+            load_symbol!(rf_installtrchar, b"Rf_installTrChar\0");
+            load_symbol!(printname, b"PRINTNAME\0");
+            load_symbol!(r_bytecode_expr, b"R_BytecodeExpr\0");
 
             // Load list construction
             load_symbol!(rf_lcons, b"Rf_lcons\0");
@@ -721,6 +732,9 @@ impl RLibrary {
                 rf_isstring,
                 rf_printvalue,
                 rf_install,
+                rf_installtrchar,
+                printname,
+                r_bytecode_expr,
                 rf_lcons,
                 rf_cons,
                 car,
