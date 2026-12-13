@@ -9,6 +9,8 @@ use super::discovery::{
 #[cfg(unix)]
 use super::read_console::r_read_console;
 
+#[cfg(any(windows, test))]
+mod host_executable;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
@@ -76,6 +78,11 @@ unsafe fn initialize_r_with_args_for_tests(r_args: &[&str]) -> RResult<()> {
 }
 
 unsafe fn initialize_r_with_args_impl(r_args: &[&str], disable_cstack_check: bool) -> RResult<()> {
+    // R on Windows terminates the whole process when it cannot derive its
+    // home from the executable path. Fail before loading R instead.
+    #[cfg(windows)]
+    host_executable::check_current_executable()?;
+
     // Enable color output for R packages (cli, crayon, etc.)
     // Embedded R doesn't have a TTY, so we force color output via environment variables.
     // SAFETY: We're in single-threaded initialization before R starts

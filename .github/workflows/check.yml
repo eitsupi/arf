@@ -105,6 +105,8 @@ jobs:
         timeout-minutes: 20
         env:
           ARF_TUI_TEST_ARTIFACTS: ${{ runner.temp }}/arf-tui-tests
+          # Allows a Windows test to copy arf below the drive root.
+          ARF_TEST_SHALLOW_EXECUTABLE: "1"
         run: >
           cargo test
           --all-targets

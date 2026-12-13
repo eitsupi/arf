@@ -16,3 +16,5 @@ mod history_location;
 mod ipc_arguments;
 mod scripts;
 mod top_level_options;
+#[cfg(windows)]
+mod windows_shallow_executable;

@@ -17,6 +17,25 @@ pub enum RError {
     #[error("R library not found at: {0}")]
     LibraryNotFound(String),
 
+    /// The executable is in a directory too shallow for R on Windows, which
+    /// derives its home directory from the executable path and terminates
+    /// the process when the path has too few directory levels.
+    #[error(
+        "The executable {} is in a directory too shallow for R on Windows. \
+         R derives its installation path from the executable path and \
+         terminates the process when the executable is not nested deeply enough. \
+         Move the executable into a deeper directory, \
+         at least {} below the drive root.",
+        path.display(),
+        directory_levels(*min_depth)
+    )]
+    ExecutablePathTooShallow {
+        path: std::path::PathBuf,
+        /// Minimum number of directories between the drive root and the
+        /// executable.
+        min_depth: usize,
+    },
+
     /// R is not initialized.
     #[error("R is not initialized")]
     NotInitialized,
@@ -32,6 +51,14 @@ pub enum RError {
     /// R parse error.
     #[error("R parse error: {0}")]
     ParseError(String),
+}
+
+fn directory_levels(count: usize) -> String {
+    if count == 1 {
+        "1 directory level".to_string()
+    } else {
+        format!("{count} directory levels")
+    }
 }
 
 /// Result type for libr operations.
