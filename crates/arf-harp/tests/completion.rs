@@ -161,6 +161,10 @@ fn test_check_if_functions_classifies_names() {
 /// (`length <- .difftime`). Function detection must never run them, so it
 /// neither creates nor overwrites bindings in the global environment, while
 /// names, namespace access, `$` and `@` members are still classified.
+///
+/// Only a single expression in the allowlisted lookup forms may be
+/// evaluated: an assignment inside an index or a later expression must be
+/// rejected as a whole, not just skipped.
 #[test]
 fn test_check_if_functions_never_runs_assignments() {
     with_r!(test_check_if_functions_never_runs_assignments, {
@@ -188,6 +192,10 @@ fn test_check_if_functions_never_runs_assignments() {
             ".arf_ns_list[[1]]$value",
             ".arf_s4@fun",
             ".arf_s4@value",
+            ".arf_ns_list[[units <- 2]]$fun",
+            ".arf_ns_list[length <- 1]",
+            "print; names <- 1",
+            "print\nunits <- 3",
         ];
         let result = arf_harp::completion::check_if_functions(&names).expect("should succeed");
         assert_eq!(
@@ -197,6 +205,9 @@ fn test_check_if_functions_never_runs_assignments() {
                 true, true, true, // names and namespace access
                 true, true, false, // `$` members, also after `[[`
                 true, false, // `@` slots
+                false, false, // assignments inside an index
+                // Several expressions, even if the first is a function
+                false, false,
             ]
         );
 
