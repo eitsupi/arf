@@ -128,7 +128,7 @@ fn test_needs_backtick_quoting() {
 fn test_store_namespace_exports_caches_non_empty() {
     let mut completer = RCompleter::new();
     let exports = vec!["filter".to_string(), "mutate".to_string()];
-    completer.store_namespace_exports("dplyr", false, exports.clone(), HashSet::new());
+    completer.store_namespace_exports("dplyr", false, exports.clone(), HashSet::new(), None);
 
     let cached = completer.namespace_cache.get("dplyr::").unwrap();
     assert_eq!(cached.exports, exports);
@@ -137,7 +137,7 @@ fn test_store_namespace_exports_caches_non_empty() {
 #[test]
 fn test_store_namespace_exports_skips_empty() {
     let mut completer = RCompleter::new();
-    completer.store_namespace_exports("nonexistent", false, vec![], HashSet::new());
+    completer.store_namespace_exports("nonexistent", false, vec![], HashSet::new(), None);
 
     assert!(!completer.namespace_cache.contains_key("nonexistent::"));
 }
@@ -147,11 +147,11 @@ fn test_store_namespace_exports_removes_stale_on_empty() {
     let mut completer = RCompleter::new();
 
     // First store a valid entry
-    completer.store_namespace_exports("pkg", false, vec!["func".to_string()], HashSet::new());
+    completer.store_namespace_exports("pkg", false, vec!["func".to_string()], HashSet::new(), None);
     assert!(completer.namespace_cache.contains_key("pkg::"));
 
     // Storing empty should remove the existing entry
-    completer.store_namespace_exports("pkg", false, vec![], HashSet::new());
+    completer.store_namespace_exports("pkg", false, vec![], HashSet::new(), None);
     assert!(!completer.namespace_cache.contains_key("pkg::"));
 }
 
@@ -172,6 +172,7 @@ fn test_store_namespace_exports_evicts_expired() {
         NamespaceExportCache {
             exports: vec!["old_func".to_string()],
             lazydata_only: HashSet::new(),
+            namespace_loaded: None,
             timestamp: expired_timestamp,
         },
     );
@@ -182,6 +183,7 @@ fn test_store_namespace_exports_evicts_expired() {
         false,
         vec!["new_func".to_string()],
         HashSet::new(),
+        None,
     );
 
     assert!(!completer.namespace_cache.contains_key("old_pkg::"));
@@ -191,12 +193,19 @@ fn test_store_namespace_exports_evicts_expired() {
 #[test]
 fn test_separate_cache_for_double_and_triple_colon() {
     let mut completer = RCompleter::new();
-    completer.store_namespace_exports("pkg", false, vec!["exported".to_string()], HashSet::new());
+    completer.store_namespace_exports(
+        "pkg",
+        false,
+        vec!["exported".to_string()],
+        HashSet::new(),
+        None,
+    );
     completer.store_namespace_exports(
         "pkg",
         true,
         vec!["exported".to_string(), "internal".to_string()],
         HashSet::new(),
+        None,
     );
 
     let double = completer.namespace_cache.get("pkg::").unwrap();
@@ -232,7 +241,13 @@ fn test_function_check_indices_skips_lazydata_only() {
 #[test]
 fn test_invalidate_cache_preserves_namespace_cache() {
     let mut completer = RCompleter::new();
-    completer.store_namespace_exports("dplyr", false, vec!["filter".to_string()], HashSet::new());
+    completer.store_namespace_exports(
+        "dplyr",
+        false,
+        vec!["filter".to_string()],
+        HashSet::new(),
+        None,
+    );
 
     completer.invalidate_cache();
 
@@ -247,6 +262,7 @@ fn test_invalidate_cache_clears_fuzzy_namespace_cache() {
         input: "dplyr::filt".to_string(),
         start_pos: 0,
         suggestions: vec![],
+        namespace_loaded: None,
         timestamp: Instant::now(),
     });
 
@@ -274,16 +290,57 @@ fn test_fuzzy_cache_hit_and_miss() {
                 input: "dplyr::filt".to_string(),
                 start_pos: 0,
                 suggestions: vec![],
+                namespace_loaded: None,
                 timestamp: Instant::now(),
             });
         }
 
         assert_eq!(
-            completer.is_namespace_fuzzy_cache_hit(input, start_pos),
+            completer.is_namespace_fuzzy_cache_hit(input, start_pos, None),
             expected,
             "cached={cached} debounce_ms={debounce_ms} input={input:?} start_pos={start_pos}"
         );
     }
+}
+
+#[test]
+fn test_fuzzy_cache_misses_when_namespace_load_state_changes() {
+    let mut completer = RCompleter::new();
+    completer.debounce_ms = 5000;
+    completer.namespace_fuzzy_cache = Some(NamespaceFuzzyCache {
+        input: "ggplot2::geo".to_string(),
+        start_pos: 0,
+        suggestions: vec![],
+        namespace_loaded: Some(false),
+        timestamp: Instant::now(),
+    });
+    assert!(completer.is_namespace_fuzzy_cache_hit("ggplot2::geo", 0, Some(false)));
+    assert!(!completer.is_namespace_fuzzy_cache_hit("ggplot2::geo", 0, Some(true)));
+    assert!(!completer.is_namespace_fuzzy_cache_hit("ggplot2::geo", 0, None));
+}
+
+#[test]
+fn test_namespace_cache_is_stale_when_load_state_changes() {
+    let entry = NamespaceExportCache {
+        exports: vec!["geom_point".to_string()],
+        lazydata_only: HashSet::new(),
+        namespace_loaded: Some(false),
+        timestamp: Instant::now(),
+    };
+    let ttl = RCompleter::NAMESPACE_CACHE_DURATION;
+    assert!(entry.is_fresh(ttl, Some(false)));
+    // Listed from installed files, then `library(ggplot2)` loaded it.
+    assert!(!entry.is_fresh(ttl, Some(true)));
+    assert!(!entry.is_fresh(ttl, None));
+    assert!(!entry.is_fresh(Duration::ZERO, Some(false)));
+
+    // Listed through R, then the namespace was unloaded.
+    let runtime = NamespaceExportCache {
+        namespace_loaded: Some(true),
+        ..entry
+    };
+    assert!(runtime.is_fresh(ttl, Some(true)));
+    assert!(!runtime.is_fresh(ttl, Some(false)));
 }
 
 // --- Library context detection tests ---
@@ -581,6 +638,24 @@ fn test_cache_misses_when_cursor_suffix_changes() {
     let c = completer_with_line_cache("stats::lm(fo", "fo", vec!["formula=".to_string()]);
     let current = completion_context("stats::lm(fo)", 12, "fo").unwrap();
     assert!(!c.should_use_cache(&current));
+}
+
+/// `pkg::` results, including static ones listed while the namespace was
+/// not loaded, are never reused by the normal cache.
+#[test]
+fn test_cache_never_reuses_namespace_results() {
+    let mut c = completer_with_line_cache(
+        "ggplot2::geo",
+        "ggplot2::geo",
+        vec!["ggplot2::geom_point".to_string()],
+    );
+    if let Some(cache) = c.cache.as_mut() {
+        cache.origin = CandidateOrigin::StaticExports;
+    }
+    for line in ["ggplot2::geo", "ggplot2::geom"] {
+        let current = completion_context(line, line.len(), line).unwrap();
+        assert!(!c.should_use_cache(&current), "{line}");
+    }
 }
 
 #[test]

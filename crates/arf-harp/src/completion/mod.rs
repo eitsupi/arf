@@ -18,6 +18,7 @@
 mod context;
 mod package_discovery;
 mod r_ffi;
+pub(crate) mod static_exports;
 pub(crate) mod static_formals;
 
 #[cfg(test)]
@@ -29,6 +30,10 @@ use context::{PackageContext, detect_package_context};
 
 pub use package_discovery::get_installed_packages;
 pub use r_ffi::{check_if_functions, get_namespace_exports, get_namespace_lazydata, get_token};
+pub use static_exports::{
+    NamespaceNames, StaticExportsMode, StaticExportsPolicy, Unavailable, namespace_names,
+    namespace_names_with_policy,
+};
 pub use static_formals::{StaticFormalsMode, StaticFormalsPolicy};
 
 /// Guard that suppresses R stderr output and restores it on drop.
@@ -59,6 +64,9 @@ pub enum CandidateOrigin {
     R,
     /// Formal argument names of an installed function, read statically.
     StaticFormals,
+    /// `pkg::name` candidates read from installed package metadata. The
+    /// namespace may not be loaded.
+    StaticExports,
 }
 
 impl CandidateOrigin {
@@ -66,7 +74,7 @@ impl CandidateOrigin {
     /// auto-parentheses needs a function check. Formal argument names are
     /// never completed with parentheses.
     pub fn needs_function_check(self) -> bool {
-        matches!(self, Self::R)
+        matches!(self, Self::R | Self::StaticExports)
     }
 }
 
@@ -84,6 +92,24 @@ pub fn get_completions_with_policy(
     timeout_ms: u64,
     policy: &StaticFormalsPolicy,
 ) -> HarpResult<Completions> {
+    get_completions_with_policies(
+        line,
+        cursor_pos,
+        timeout_ms,
+        policy,
+        &StaticExportsPolicy::off(),
+    )
+}
+
+/// Get completions using the supplied static-formals and static-exports
+/// runtime policies.
+pub fn get_completions_with_policies(
+    line: &str,
+    cursor_pos: usize,
+    timeout_ms: u64,
+    policy: &StaticFormalsPolicy,
+    exports_policy: &StaticExportsPolicy,
+) -> HarpResult<Completions> {
     if let Some(result) = static_formals::lookup_with_policy(line, cursor_pos, policy)
         && let Some(candidates) = static_formals::production_candidates(&result)
     {
@@ -96,10 +122,39 @@ pub fn get_completions_with_policy(
         });
     }
 
+    if let Some(candidates) = static_export_candidates(line, cursor_pos, exports_policy) {
+        return Ok(Completions {
+            candidates,
+            origin: CandidateOrigin::StaticExports,
+        });
+    }
+
     Ok(Completions {
         candidates: get_r_completions(line, cursor_pos, timeout_ms)?,
         origin: CandidateOrigin::R,
     })
+}
+
+/// Complete `pkg::partial` from installed metadata, formatted like R's
+/// completion (`pkg::name`, exports first). Returns `None` to use R. The
+/// listing is complete, so no match is an empty result rather than a reason
+/// to ask R, which would load the namespace.
+fn static_export_candidates(
+    line: &str,
+    cursor_pos: usize,
+    policy: &StaticExportsPolicy,
+) -> Option<Vec<String>> {
+    if policy.mode == StaticExportsMode::Off {
+        return None;
+    }
+    let request = static_exports::parse_prefix_request(line, cursor_pos)?;
+    let names = namespace_names_with_policy(&request.package, policy)?;
+    let candidates: Vec<String> = names
+        .names()
+        .filter(|name| name.starts_with(request.partial.as_str()))
+        .map(|name| format!("{}::{name}", request.package))
+        .collect();
+    Some(candidates)
 }
 
 /// Run the existing R completion oracle without the experimental static-first

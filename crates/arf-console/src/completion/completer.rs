@@ -4,7 +4,7 @@
 //! [`CombinedCompleter`] which dispatches to the appropriate sub-completer.
 
 use super::r_completer::RCompleter;
-use arf_harp::completion::StaticFormalsPolicy;
+use arf_harp::completion::{StaticExportsPolicy, StaticFormalsPolicy};
 use reedline::{Completer, CompletionResult};
 
 // Re-export so external code can keep using `crate::completion::completer::MetaCommandCompleter`.
@@ -64,6 +64,12 @@ impl CombinedCompleter {
             package_functions,
             StaticFormalsPolicy::off(),
         )
+    }
+
+    /// Use installed package metadata for `pkg::` candidates as `policy` allows.
+    pub fn with_static_exports(mut self, policy: StaticExportsPolicy) -> Self {
+        self.r_completer = self.r_completer.with_static_exports(policy);
+        self
     }
 
     /// Create a completer with all settings, including static formal policy.

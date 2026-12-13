@@ -140,6 +140,10 @@ pub struct RLibrary {
     /// Available since R 4.6.0: classify a binding without evaluating it.
     /// Returns an `R_BindingType_t` value (see [`crate::BindingType`]).
     pub r_get_binding_type: Option<unsafe extern "C" fn(SEXP, SEXP) -> c_int>,
+    /// `R_NamespaceRegistry`: the environment of loaded namespaces, keyed by
+    /// package name. Exported by every supported R, but outside the API
+    /// since R 4.6.0, so it is optional.
+    pub r_namespace_registry: Option<*mut SEXP>,
     /// Available since R 4.6.0: the expression of an unforced promise binding.
     pub r_delayed_binding_expression: Option<unsafe extern "C" fn(SEXP, SEXP) -> SEXP>,
     /// Available since R 4.6.0: the environment of an unforced promise binding.
@@ -441,6 +445,11 @@ impl RLibrary {
             load_symbol!(r_binding_is_locked, b"R_BindingIsLocked\0");
             load_symbol!(r_ls_internal3, b"R_lsInternal3\0");
             load_ptr!(r_missingarg, b"R_MissingArg\0", SEXP);
+            let r_namespace_registry = library
+                .get::<*mut SEXP>(b"R_NamespaceRegistry\0")
+                .ok()
+                .map(|symbol| *symbol)
+                .filter(|pointer| !pointer.is_null());
             let r_get_binding_type = library
                 .get::<unsafe extern "C" fn(SEXP, SEXP) -> c_int>(b"R_GetBindingType\0")
                 .ok()
@@ -770,6 +779,7 @@ impl RLibrary {
                 r_ls_internal3,
                 r_missingarg,
                 r_get_binding_type,
+                r_namespace_registry,
                 r_delayed_binding_expression,
                 r_delayed_binding_environment,
                 r_get_var,

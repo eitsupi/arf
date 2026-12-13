@@ -168,6 +168,12 @@ mode = "off"              # "off" or "prefer-static" for pkg::foo( argument comp
 packages = []              # Package names that always use R completion
 functions = []             # Public names such as "pkg::function" that use R completion
 
+[experimental.r_completion.static.exports]
+mode = "off"              # "off" or "prefer-static" for pkg:: name completion
+
+[experimental.r_completion.static.exports.exclusions]
+packages = []              # Package names that always use R completion
+
 [experimental.prompt_spinner]
 frames = ""                # Animation frames (empty = disabled)
 color = "Cyan"             # Spinner color
@@ -869,6 +875,31 @@ If you used an earlier development build, rename
 `[experimental.r_completion.static.formals]` and move its `.exclusions` table
 to the same new hierarchy. The old key is not an alias and no longer enables
 static formal completion. The configuration file is still named `arf.toml`.
+
+#### Static namespace completion
+
+When enabled, `pkg::` completion of a package that is not loaded yet lists its
+exports and lazy-loaded datasets from its installed files instead of asking R,
+so completing `ggplot2::geom_` does not load ggplot2. Once the package is
+loaded, for example by `library(ggplot2)`, R's completion lists its exports as
+before. Packages whose exports cannot be listed completely from their files,
+such as those with export patterns or S4 class and method exports, and packages
+without readable metadata, also use R's completion. This applies to both prefix
+and fuzzy completion; `pkg:::` always uses R. It is disabled by default and
+independent of static formal completion.
+
+```toml
+[experimental.r_completion.static.exports]
+mode = "prefer-static"
+
+[experimental.r_completion.static.exports.exclusions]
+packages = ["mypackage"]
+```
+
+Candidates of a package whose namespace is not loaded are offered without
+parentheses, because deciding whether they are functions would require
+loading the namespace. Exclusions are case-sensitive exact package names and
+apply only to static namespace completion.
 
 ### History Forget
 

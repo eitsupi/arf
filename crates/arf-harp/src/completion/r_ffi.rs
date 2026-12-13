@@ -430,6 +430,13 @@ pub fn check_if_functions(names: &[&str]) -> HarpResult<Vec<bool>> {
                     exprs <- parse(text = n, keep.source = FALSE)
                     if (length(exprs) != 1L || !is_lookup(exprs[[1L]])) return(FALSE)
                     expr <- exprs[[1L]]
+                    # Never load a namespace just to decide on parentheses:
+                    # static candidates can name packages that are not loaded.
+                    if (is.call(expr) && (identical(expr[[1L]], as.name("::")) ||
+                        identical(expr[[1L]], as.name(":::"))) &&
+                        !isNamespaceLoaded(as.character(expr[[2L]]))) {{
+                        return(FALSE)
+                    }}
                     if (is.call(expr) && identical(expr[[1L]], as.name("::")) &&
                         is_lazydata_only(as.character(expr[[2L]]), as.character(expr[[3L]]))) {{
                         return(FALSE)
