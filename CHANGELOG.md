@@ -2,31 +2,31 @@
 
 ## [Unreleased]
 
+## [0.7.3-rc.2] - 2026-12-13
+
 ### Added
 
-- **Experimental:** `[experimental.r_completion.static.exports]` uses installed metadata to suggest exports and lazy-loaded datasets for unloaded namespaces. It uses stored function types to add parentheses.
+- **Experimental:** Set `mode = "prefer-static"` under `[experimental.r_completion.static.exports]` to complete `pkg::` names from installed package metadata without loading the namespace (#554, #555).
+  - Both prefix and fuzzy completion include lazy-loaded datasets and use stored function types to add parentheses.
+  - For loaded namespaces or incomplete metadata, arf asks R for candidates.
 
 ### Changed
 
-- Prebuilt GNU/Linux binaries for x86_64 and ARM64 now support glibc 2.28 and later (#542).
-- Tab completion no longer evaluates plain names, `pkg::name` or `pkg:::name` candidates to decide whether to add parentheses, so it no longer forces promises (such as lazy-loaded data and autoloads) or active bindings. Functions from installed packages still get parentheses, but other values that have not been evaluated yet are completed without them.
+- Prebuilt GNU/Linux binaries for x86_64 and ARM64 now support glibc 2.28 and later (#542, #548).
+- Tab completion now checks whether to add parentheses to plain names, `pkg::name`, and `pkg:::name` without evaluating those candidates (#553, #556).
+  - This avoids loading datasets, forcing promises, or running active bindings just to check the type.
+  - arf still adds parentheses to recognized package functions and leaves them off when the type is unknown.
 
 ### Removed
 
-- Stopped distributing static musl binaries because they cannot load R. The Linux installer now refuses installation on older glibc systems that previously received these binaries (#542).
+- Removed static musl binaries because they cannot load R. The Linux installer now rejects systems with glibc older than 2.28 (#542, #546).
 
 ### Fixed
 
-- When the R shared library is found but cannot be loaded, arf now reports its path and the system loader's error (#542).
-- **Experimental:** Fuzzy `pkg::` completion now offers datasets lazy-loaded by the package, such as `datasets::mtcars`.
-- Tab completion no longer creates or overwrites global objects such as `length` when replacement functions like `length<-.difftime` are among the candidates.
-- Tab completion of a `pkg::name` candidate that refers to a lazy-loaded dataset rather than an export, such as `datasets::mtcars`, no longer loads the dataset to decide whether to add parentheses.
-
-## [0.7.3-rc.1] - 2026-12-12
-
-### Fixed
-
-- On Windows, loading rgl no longer causes the prompt and other stderr output to disappear in prebuilt binaries (#536).
+- On Windows, loading rgl no longer causes the prompt and other stderr output to disappear in prebuilt binaries (#536, #543).
+- If arf finds the R shared library but cannot load it, the startup error now includes the library path and the system loader's message (#542, #545).
+- Tab completion no longer creates or overwrites global objects such as `length` when a candidate is a replacement function such as `length<-.difftime` (#550).
+- **Experimental:** Fuzzy `pkg::` completion now offers lazy-loaded datasets such as `datasets::mtcars` (#549).
 
 ## [0.7.2] - 2026-11-20
 
