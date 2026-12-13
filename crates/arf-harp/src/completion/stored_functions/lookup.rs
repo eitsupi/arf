@@ -97,24 +97,18 @@ pub(crate) struct Namespaces {
 impl Namespaces {
     /// The loaded namespace of `package`: `Some(None)` when it is not
     /// loaded, and `None` when that cannot be read without evaluation.
-    fn get(&mut self, lib: &RLibrary, package: &str) -> Option<Option<SEXP>> {
+    fn get(&mut self, package: &str) -> Option<Option<SEXP>> {
         if let Some(&namespace) = self.loaded.get(package) {
             return Some(namespace);
         }
-        let registry = unsafe { *lib.r_namespace_registry? };
-        // SAFETY: on the R thread; the registry is never collected.
-        let namespace = match unsafe { inspect_binding(registry, package) }.ok()? {
-            BindingState::Unbound => None,
-            BindingState::Value(namespace) => Some(namespace),
-            _ => return None,
-        };
+        let namespace = crate::namespace_registry::loaded_namespace(package)?;
         self.loaded.insert(package.to_owned(), namespace);
         Some(namespace)
     }
 
     /// Whether `package` is known not to be loaded.
     pub(crate) fn is_unloaded(&mut self, package: &str) -> bool {
-        r_library().is_ok_and(|lib| self.get(lib, package) == Some(None))
+        self.get(package) == Some(None)
     }
 }
 
@@ -130,11 +124,11 @@ pub(crate) unsafe fn is_function(lookup: Lookup<'_>, namespaces: &mut Namespaces
     unsafe {
         match lookup {
             Lookup::Symbol(name) => find(lib, *lib.r_globalenv, name, true),
-            Lookup::Internal { package, name } => match namespaces.get(lib, package) {
+            Lookup::Internal { package, name } => match namespaces.get(package) {
                 Some(Some(namespace)) => find(lib, namespace, name, false),
                 _ => false,
             },
-            Lookup::Exported { package, name } => match namespaces.get(lib, package) {
+            Lookup::Exported { package, name } => match namespaces.get(package) {
                 Some(Some(namespace)) => exported(lib, namespace, name),
                 _ => false,
             },
@@ -144,7 +138,7 @@ pub(crate) unsafe fn is_function(lookup: Lookup<'_>, namespaces: &mut Namespaces
 
 /// `pkg::name` in a loaded namespace: an export is looked up from the
 /// namespace under its internal name (so re-exports resolve through the
-/// imports), and lazy data is never a known function.
+/// imports). Skip lazy data to avoid forcing it for parentheses.
 unsafe fn exported(lib: &RLibrary, namespace: SEXP, name: &str) -> bool {
     unsafe {
         if namespace == *lib.r_basenamespace {
@@ -157,7 +151,7 @@ unsafe fn exported(lib: &RLibrary, namespace: SEXP, name: &str) -> bool {
             return false;
         };
         match value_in_frame(exports, name) {
-            Some(internal) => match single_string(lib, internal) {
+            Some(internal) => match super::promise::scalar_utf8_string(lib, internal) {
                 Some(internal) => find(lib, namespace, &internal, true),
                 None => false,
             },
@@ -172,22 +166,6 @@ unsafe fn value_in_frame(env: SEXP, name: &str) -> Option<SEXP> {
     match unsafe { inspect_binding(env, name) }.ok()? {
         BindingState::Value(value) => Some(value),
         _ => None,
-    }
-}
-
-unsafe fn single_string(lib: &RLibrary, value: SEXP) -> Option<String> {
-    unsafe {
-        if (lib.rf_typeof)(value) != SexpType::StrSxp as i32 || (lib.rf_xlength)(value) != 1 {
-            return None;
-        }
-        let element = (lib.string_elt)(value, 0);
-        if element == *lib.r_na_string {
-            return None;
-        }
-        std::ffi::CStr::from_ptr((lib.r_charsxp)(element))
-            .to_str()
-            .ok()
-            .map(str::to_owned)
     }
 }
 
