@@ -10,7 +10,7 @@ fn fuzzy_namespace_completion_adds_parentheses_to_quoted_operators() -> Result<(
         .args(["--no-banner", "--no-auto-match"]);
     run_case_with(builder, |terminal| {
         terminal.wait_for_first_prompt()?;
-        terminal.write("base::")?;
+        terminal.write("quote(base::")?;
         terminal.key("Tab")?;
         terminal.wait_for("quoted operator is offered as a function", |state, _| {
             state
@@ -18,8 +18,12 @@ fn fuzzy_namespace_completion_adds_parentheses_to_quoted_operators() -> Result<(
                 .lines()
                 .any(|line| line.contains("base::`!`()") && line.ends_with("function"))
         })?;
-        terminal.key("Escape")?;
-        terminal.key("Ctrl+u")?;
+        terminal.key("Enter")?;
+        terminal.wait_for("quoted operator is accepted", |_, line| {
+            line.trim_end().ends_with("quote(base::`!`()")
+        })?;
+        terminal.key("End")?;
+        terminal.submit(")", "base::`!`()", PROMPT)?;
         terminal.quit()
     })
 }
