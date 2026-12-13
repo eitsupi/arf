@@ -20,6 +20,7 @@ mod package_discovery;
 mod r_ffi;
 pub(crate) mod static_exports;
 pub(crate) mod static_formals;
+pub mod stored_functions;
 
 #[cfg(test)]
 mod r_tests;

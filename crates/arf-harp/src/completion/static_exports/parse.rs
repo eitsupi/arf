@@ -60,7 +60,7 @@ pub(crate) fn parse_prefix_request(line: &str, cursor_pos: usize) -> Option<Pref
 
 /// R package names: ASCII letters, digits and dots, starting with a letter,
 /// at least two characters, and not ending with a dot.
-fn is_package_name(name: &str) -> bool {
+pub(crate) fn is_package_name(name: &str) -> bool {
     name.len() >= 2
         && name.starts_with(|c: char| c.is_ascii_alphabetic())
         && !name.ends_with('.')

@@ -20,7 +20,7 @@ use rd_rds::package::{MetadataField, NamespaceMetadata};
 use std::collections::HashSet;
 use std::path::Path;
 
-pub(crate) use parse::parse_prefix_request;
+pub(crate) use parse::{is_package_name, parse_prefix_request};
 
 /// Runtime mode for static `pkg::` candidates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

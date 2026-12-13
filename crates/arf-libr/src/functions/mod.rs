@@ -91,6 +91,7 @@ pub struct RLibrary {
     pub rf_lcons: unsafe extern "C" fn(SEXP, SEXP) -> SEXP,
     pub rf_cons: unsafe extern "C" fn(SEXP, SEXP) -> SEXP,
     pub car: unsafe extern "C" fn(SEXP) -> SEXP,
+    pub cdr: unsafe extern "C" fn(SEXP) -> SEXP,
 
     // Logical vector access
     pub logical: unsafe extern "C" fn(SEXP) -> *mut c_int,
@@ -404,6 +405,7 @@ impl RLibrary {
             load_symbol!(rf_lcons, b"Rf_lcons\0");
             load_symbol!(rf_cons, b"Rf_cons\0");
             load_symbol!(car, b"CAR\0");
+            load_symbol!(cdr, b"CDR\0");
 
             // Load logical access
             load_symbol!(logical, b"LOGICAL\0");
@@ -757,6 +759,7 @@ impl RLibrary {
                 rf_lcons,
                 rf_cons,
                 car,
+                cdr,
                 logical,
                 integer,
                 real,

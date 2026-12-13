@@ -73,7 +73,7 @@ fn is_identifier_character(character: char) -> bool {
     character.is_ascii_alphanumeric() || matches!(character, '.' | '_')
 }
 
-pub(super) fn is_valid_identifier(identifier: &str) -> bool {
+pub(crate) fn is_valid_identifier(identifier: &str) -> bool {
     let mut characters = identifier.chars();
     let Some(first) = characters.next() else {
         return false;

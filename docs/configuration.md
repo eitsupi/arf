@@ -896,10 +896,17 @@ mode = "prefer-static"
 packages = ["mypackage"]
 ```
 
-Candidates of a package whose namespace is not loaded are offered without
-parentheses, because deciding whether they are functions would require
-loading the namespace. Exclusions are case-sensitive exact package names and
-apply only to static namespace completion.
+For a package whose namespace is not loaded, parentheses are added from the
+type stored in the package's installed code, again without loading it or
+evaluating anything. Only explicit exports defined in the package itself are
+recognized; re-exports from other packages, exports matched only by an export
+pattern, and values assigned when the package is loaded (for example in
+`.onLoad`) are not, and such candidates are offered without parentheses. This
+type check is always on and needs no setting.
+
+Exclusions are case-sensitive exact package names and apply only to static
+namespace completion. An excluded package uses R's completion, which loads
+its namespace.
 
 ### History Forget
 
