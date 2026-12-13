@@ -386,11 +386,32 @@ pub fn check_if_functions(names: &[&str]) -> HarpResult<Vec<bool>> {
             # Candidates usually share one left-hand side (e.g. `x$a`,
             # `x$b`), so evaluate each distinct one only once.
             lhs_cache <- new.env(hash = TRUE, parent = emptyenv())
+            # Only lookups may be evaluated: a name, `pkg::name`,
+            # `pkg:::name`, and `$`, `@`, `[[` or `[` access with literal
+            # operands. Candidates such as `length<-.difftime` parse as
+            # assignments (`length <- .difftime`) and must never run.
+            is_lookup <- function(e) {{
+                if (is.symbol(e)) return(TRUE)
+                if (!is.call(e) || !is.symbol(e[[1L]])) return(FALSE)
+                args <- as.list(e)[-1L]
+                is_name <- function(a) is.symbol(a) || (is.character(a) && length(a) == 1L)
+                is_index <- function(a) is.atomic(a) && length(a) == 1L
+                switch(as.character(e[[1L]]),
+                    "::" = , ":::" = length(args) == 2L &&
+                        is_name(args[[1L]]) && is_name(args[[2L]]),
+                    "$" = , "@" = length(args) == 2L &&
+                        is_lookup(args[[1L]]) && is_name(args[[2L]]),
+                    "[[" = , "[" = length(args) >= 2L && is_lookup(args[[1L]]) &&
+                        all(vapply(args[-1L], is_index, logical(1))),
+                    FALSE)
+            }}
             vapply(names, function(n) {{
                 # Evaluate the parsed expression to handle simple names,
                 # pkg::func, and obj$member syntax.
                 tryCatch({{
-                    expr <- parse(text = n, keep.source = FALSE)[[1L]]
+                    exprs <- parse(text = n, keep.source = FALSE)
+                    if (length(exprs) != 1L || !is_lookup(exprs[[1L]])) return(FALSE)
+                    expr <- exprs[[1L]]
                     env <- globalenv()
                     if (is.call(expr) && length(expr) == 3L &&
                         identical(expr[[1L]], as.name("$"))) {{
