@@ -374,7 +374,7 @@ Use fuzzy matching for R code completions. When enabled, typing `sf::geo` can ma
 fuzzy = true
 ```
 
-Both `::` (exported names) and `:::` (internal names) are supported. Package exports are cached per-package with a 5-minute TTL for performance.
+Both `::` (exported names and lazy-loaded datasets) and `:::` (internal names) are supported. Package exports are cached per-package with a 5-minute TTL for performance.
 
 See [Fuzzy R Completion configuration](docs/configuration.md#fuzzy-r-completion) for the `package_functions` option and other details.
 

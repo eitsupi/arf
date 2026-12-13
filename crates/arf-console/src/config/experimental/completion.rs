@@ -24,7 +24,8 @@ pub struct RCompletionConfig {
     /// Enable fuzzy matching for R code completions.
     ///
     /// When enabled, typing `pkg::partial` uses fuzzy matching against all
-    /// exported names from the package, so `sf::geo` can match `sf::st_geometry`.
+    /// exported names and lazy-loaded datasets from the package, so `sf::geo`
+    /// can match `sf::st_geometry`.
     /// Also enables fuzzy matching for `library()`/`require()` package names.
     /// When disabled (default), only R's built-in prefix matching is used.
     pub fuzzy: bool,

@@ -13,6 +13,7 @@
 ### Fixed
 
 - When the R shared library is found but cannot be loaded, arf now reports its path and the system loader's error (#542).
+- **Experimental:** Fuzzy `pkg::` completion now offers datasets lazy-loaded by the package, such as `datasets::mtcars`.
 
 ## [0.7.3-rc.1] - 2026-12-12
 
