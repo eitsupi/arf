@@ -240,6 +240,16 @@ impl Terminal {
         Ok(())
     }
 
+    /// Press several keys in one write, so the editor reads them in one
+    /// input batch.
+    pub fn keys(&self, keys: &[&str]) -> Result<()> {
+        self.execute(Operation::Key {
+            keys: keys.iter().map(|&key| key.into()).collect(),
+            action: KeyAction::Press,
+        })?;
+        Ok(())
+    }
+
     /// Read output events, including text subsequently erased from the screen.
     pub fn output(&self) -> Result<String> {
         output_events(&self.session.recording()?)

@@ -259,3 +259,72 @@ fn test_direct_left_tracks_navigation() {
     state.update_from_event(&ReedlineEvent::Left);
     assert_eq!(state.cursor_pos, 0);
 }
+
+fn state_with_cursor(buffer: &str, cursor_pos: usize) -> EditorState {
+    EditorState {
+        buffer: buffer.to_string(),
+        buffer_len: buffer.chars().count(),
+        cursor_pos,
+        uncertain: false,
+    }
+}
+
+#[test]
+fn test_hint_completion_before_auto_pair_closers_marks_uncertain() {
+    let hint_keys = [
+        // Right, Ctrl+F, End and Ctrl+E.
+        ReedlineEvent::UntilFound(vec![
+            ReedlineEvent::HistoryHintComplete,
+            ReedlineEvent::MenuRight,
+            ReedlineEvent::Right,
+        ]),
+        ReedlineEvent::UntilFound(vec![
+            ReedlineEvent::HistoryHintComplete,
+            ReedlineEvent::Edit(vec![EditCommand::MoveToLineEnd { select: false }]),
+        ]),
+        // Ctrl+Right, Alt+Right and Alt+F.
+        ReedlineEvent::UntilFound(vec![
+            ReedlineEvent::HistoryHintWordComplete,
+            ReedlineEvent::Edit(vec![EditCommand::MoveWordRight { select: false }]),
+        ]),
+        // Bound on their own.
+        ReedlineEvent::HistoryHintComplete,
+        ReedlineEvent::HistoryHintWordComplete,
+    ];
+    for (buffer, cursor) in [(r#"sum(c(1))"#, 7), (r#"paste("ab")"#, 9), (r#"x"#, 1)] {
+        for event in &hint_keys {
+            let mut state = state_with_cursor(buffer, cursor);
+            state.update_from_event(event);
+            assert!(state.uncertain, "{buffer} at {cursor}: {event:?}");
+        }
+    }
+}
+
+#[test]
+fn test_hint_completion_before_other_text_keeps_tracking() {
+    let mut state = state_with_cursor(r#"sum(c(1), x)"#, 7);
+    state.update_from_event(&ReedlineEvent::UntilFound(vec![
+        ReedlineEvent::HistoryHintComplete,
+        ReedlineEvent::MenuRight,
+        ReedlineEvent::Right,
+    ]));
+    assert_eq!(state.cursor_pos, 7);
+    assert!(state.uncertain, "MenuRight before Right is ambiguous");
+
+    for event in [
+        ReedlineEvent::HistoryHintComplete,
+        ReedlineEvent::HistoryHintWordComplete,
+    ] {
+        let mut state = state_with_cursor(r#"sum(c(1), x)"#, 7);
+        state.update_from_event(&event);
+        assert!(!state.uncertain, "{event:?}");
+    }
+
+    let mut state = state_with_cursor(r#"sum(c(1), x)"#, 7);
+    state.update_from_event(&ReedlineEvent::UntilFound(vec![
+        ReedlineEvent::HistoryHintComplete,
+        ReedlineEvent::Right,
+    ]));
+    assert_eq!(state.cursor_pos, 8);
+    assert!(!state.uncertain);
+}
