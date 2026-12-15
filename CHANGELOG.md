@@ -12,6 +12,7 @@
 - fish completion now works with fish 4, including after `--r-home` and `--r-provider`.
 - Shell completion no longer offers hidden options.
 - An empty `ARF_HISTORY_DIR` no longer breaks commands that do not use history, such as `arf completions` and `arf ipc`.
+- `--history-dir` and `ARF_HISTORY_DIR` now accept paths that are not valid UTF-8, as `--config` and `--r-home` already do.
 
 ## [0.7.3] - 2026-12-14
 

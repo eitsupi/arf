@@ -94,6 +94,9 @@ jobs:
         with:
           working-directory: crates/arf-console/tests/r-deps
           dependencies: '"hard"'
+      - name: Install fish for shell completion tests
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y fish
       - name: Cache Rust
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Use cargo-dist's CRT settings with released R
@@ -107,6 +110,8 @@ jobs:
           ARF_TUI_TEST_ARTIFACTS: ${{ runner.temp }}/arf-tui-tests
           # Allows a Windows test to copy arf below the drive root.
           ARF_TEST_SHALLOW_EXECUTABLE: "1"
+          # Fail instead of skipping the fish completion tests where fish is installed above.
+          ARF_REQUIRE_FISH: ${{ runner.os == 'Linux' && '1' || '' }}
         run: >
           cargo test
           --all-targets
