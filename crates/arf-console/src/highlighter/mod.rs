@@ -13,7 +13,7 @@ pub use meta_command::MetaCommandHighlighter;
 pub use r_tree_sitter::{RTreeSitterHighlighter, tokenize_r};
 pub use token::TokenType;
 
-use self::auto_pair::should_open_auto_pair;
+use self::auto_pair::{hint_closer_offsets, should_open_auto_pair};
 use crate::config::ColorsConfig;
 use crate::editor::mode::EditorStateRef;
 use nu_ansi_term::Style;
@@ -92,6 +92,16 @@ impl Highlighter for CombinedHighlighter {
             context.selection(),
         )
     }
+
+    fn hint_closer_offsets(
+        &self,
+        line: &str,
+        cursor: usize,
+        candidate: &str,
+        closers: &str,
+    ) -> Option<Vec<usize>> {
+        hint_closer_offsets(line, cursor, candidate, closers)
+    }
 }
 
 /// Simple highlighter that does no syntax highlighting.
@@ -124,6 +134,19 @@ impl Highlighter for NoHighlighter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn combined_highlighter_maps_hint_closers_through_r_strings() {
+        let highlighter = CombinedHighlighter::default();
+        assert_eq!(
+            highlighter.hint_closer_offsets(r#"paste()"#, 6, r#""(", x)"#, r#")"#),
+            Some(vec![6])
+        );
+        assert_eq!(
+            highlighter.hint_closer_offsets(r#"paste()"#, 6, r#"")""#, r#")"#),
+            None
+        );
+    }
 
     #[test]
     fn test_combined_highlighter_meta_command() {

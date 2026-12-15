@@ -200,3 +200,23 @@ fn history_recall_keeps_bracket_pair_backspace_state_in_sync() -> Result<()> {
         },
     )
 }
+
+#[test]
+fn history_hint_before_auto_matched_closers_accepts_without_duplicates() -> Result<()> {
+    run_case(
+        "history-hint-before-closers",
+        &["--no-completion"],
+        |terminal| {
+            let command = r#"hint_v <- get0("hint_v", ifnotfound = 0) + sum(c(1, 2), 3); hint_v"#;
+            terminal.submit(command, r#"[1] 6"#, PROMPT)?;
+            terminal.write(r#"hint_v <- get0("hint_v", ifnotfound = 0) + sum(c(1"#)?;
+            terminal.wait_for("hint shown before the auto-matched closers", |_, line| {
+                line.trim_end() == format!("ARF> {command}")
+            })?;
+            terminal.key("Right")?;
+            terminal.key("Enter")?;
+            terminal.wait_for_prompt(Some(r#"[1] 12"#), PROMPT)?;
+            Ok(())
+        },
+    )
+}
