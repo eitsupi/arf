@@ -91,7 +91,7 @@ pub fn start_server(
 
     // Capture the start time once so both the session file and in-memory
     // cache use the same value.
-    let started_at = chrono::Local::now().to_rfc3339();
+    let started_at = local_rfc3339_now();
 
     // Start the server thread first; only update the receiver after
     // confirming that the server bound successfully, so a failed start
@@ -130,4 +130,48 @@ pub fn stop_server() {
     state::clear_receiver();
     pending::cancel_in_flight_operations();
     server::stop_server();
+}
+
+/// The current local time as an RFC 3339 datetime with a numeric offset,
+/// as written to `started_at` in session files.
+fn local_rfc3339_now() -> String {
+    crate::datetime::local_rfc3339_now()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::local_rfc3339_now;
+
+    /// `started_at` is an RFC 3339 datetime with a numeric offset, never `Z`,
+    /// and 0, 3, 6 or 9 fractional digits.
+    #[test]
+    fn started_at_is_rfc3339_with_numeric_offset() {
+        let value = local_rfc3339_now();
+        let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+        let (date, rest) = value.split_once('T').expect(&value);
+        let date: Vec<_> = date.split('-').collect();
+        assert!(
+            date.len() == 3
+                && date.iter().all(|part| digits(part))
+                && [4, 2, 2] == [date[0].len(), date[1].len(), date[2].len()],
+            "{value}"
+        );
+        let (time, offset) = rest.split_at(rest.len() - 6);
+        let (sign, offset) = offset.split_at(1);
+        assert!(matches!(sign, "+" | "-"), "{value}");
+        let (hours, minutes) = offset.split_once(':').expect(&value);
+        assert!(
+            digits(hours) && digits(minutes) && hours.len() == 2,
+            "{value}"
+        );
+        let (clock, fraction) = time.split_once('.').unwrap_or((time, ""));
+        assert!(
+            clock.len() == 8 && clock.split(':').all(|part| part.len() == 2 && digits(part)),
+            "{value}"
+        );
+        assert!(
+            [0, 3, 6, 9].contains(&fraction.len()) && (fraction.is_empty() || digits(fraction)),
+            "{value}"
+        );
+    }
 }

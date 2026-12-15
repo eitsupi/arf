@@ -97,7 +97,7 @@ pub(crate) fn query_history(params: &HistoryParams) -> Result<HistoryResult, His
 ///
 /// A time outside the representable range is reported as missing.
 fn format_timestamp(time: reedline::HistoryTimestamp) -> Option<String> {
-    chrono::DateTime::from_timestamp_millis(time.to_millis()).map(|time| time.to_rfc3339())
+    crate::datetime::utc_rfc3339(time)
 }
 
 #[cfg(test)]

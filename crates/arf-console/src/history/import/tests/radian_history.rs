@@ -106,3 +106,37 @@ fn reports_file_not_found() {
     let path = tempfile::tempdir().unwrap().path().join("missing.radian");
     assert!(parse_radian_history(&path).is_err());
 }
+
+#[test]
+fn malformed_time_lines_leave_entries_untimed() {
+    let file = text_fixture(
+        r#"# time: 2024-01-15 10:30 UTC
++no_seconds
+
+# time: 2024-01-15T10:30:00 UTC
++iso_separator
+
+# time: 2024-01-15 24:00:00 UTC
++hour_out_of_range
+
+# time: 2024-1-5 1:2:3 UTC
++unpadded
+"#,
+    );
+
+    let parsed = parse_radian_history(file.path()).unwrap();
+    let times: Vec<_> = parsed
+        .entries
+        .iter()
+        .map(|entry| (entry.item.command_line.as_str(), entry.item.start_timestamp))
+        .collect();
+    assert_eq!(
+        times,
+        [
+            ("no_seconds", None),
+            ("iso_separator", None),
+            ("hour_out_of_range", None),
+            ("unpadded", Some(timestamp("2024-01-05T01:02:03Z"))),
+        ]
+    );
+}
