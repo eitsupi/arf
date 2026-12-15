@@ -135,7 +135,7 @@ pub fn stop_server() {
 /// The current local time as an RFC 3339 datetime with a numeric offset,
 /// as written to `started_at` in session files.
 fn local_rfc3339_now() -> String {
-    chrono::Local::now().to_rfc3339()
+    crate::datetime::local_rfc3339_now()
 }
 
 #[cfg(test)]

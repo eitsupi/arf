@@ -1,7 +1,6 @@
 //! Typed history queries with strict session scoping.
 
 use super::store::HistoryStore;
-use chrono::{DateTime, NaiveDate, Utc};
 use reedline::{
     CommandLineSearch, HistoryItem, HistoryTimestamp, Result, SearchDirection, SearchFilter,
     SearchQuery,
@@ -15,14 +14,7 @@ pub(crate) struct InvalidSince;
 /// Parse a `since` bound given as an RFC 3339 datetime or a `YYYY-MM-DD` date
 /// (interpreted as midnight UTC), truncated to millisecond precision.
 pub(crate) fn parse_since(since: &str) -> std::result::Result<HistoryTimestamp, InvalidSince> {
-    let parsed = DateTime::parse_from_rfc3339(since)
-        .map(|dt| dt.with_timezone(&Utc))
-        .or_else(|_| {
-            NaiveDate::parse_from_str(since, "%Y-%m-%d")
-                .map(|d| d.and_hms_opt(0, 0, 0).unwrap().and_utc())
-        })
-        .map_err(|_| InvalidSince)?;
-    Ok(HistoryTimestamp::from_millis(parsed.timestamp_millis()))
+    crate::datetime::parse_datetime_or_utc_date(since).ok_or(InvalidSince)
 }
 
 /// Filters for [`HistoryStore::query`].

@@ -116,12 +116,7 @@ impl HistoryBrowser {
                 let timestamp = entry
                     .item
                     .start_timestamp
-                    .and_then(|ts| chrono::DateTime::from_timestamp_millis(ts.to_millis()))
-                    .map(|ts| {
-                        ts.with_timezone(&chrono::Local)
-                            .format("%Y-%m-%d %H:%M")
-                            .to_string()
-                    })
+                    .and_then(|ts| crate::datetime::format_local(ts, "%Y-%m-%d %H:%M"))
                     .unwrap_or_else(|| "                ".to_string());
 
                 // Exit status

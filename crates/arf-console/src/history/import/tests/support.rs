@@ -55,11 +55,7 @@ impl EntryExt for ImportEntry {
 }
 
 pub(super) fn timestamp(value: &str) -> HistoryTimestamp {
-    HistoryTimestamp::from_millis(
-        chrono::DateTime::parse_from_rfc3339(value)
-            .unwrap()
-            .timestamp_millis(),
-    )
+    crate::datetime::parse_datetime_or_utc_date(value).unwrap()
 }
 
 pub(super) fn text_fixture(contents: &str) -> NamedTempFile {

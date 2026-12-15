@@ -5,6 +5,7 @@ mod cli;
 mod completion;
 mod config;
 mod console_mode;
+mod datetime;
 mod editor;
 mod external;
 mod fuzzy;

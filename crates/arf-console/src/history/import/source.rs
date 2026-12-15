@@ -1,7 +1,6 @@
 //! Parsing and reading history from external sources.
 
 use anyhow::{Context, Result, bail};
-use chrono::NaiveDateTime;
 use reedline::{HistoryItem, HistoryItemId, HistorySessionId, HistoryTimestamp};
 use std::collections::HashSet;
 use std::fs::File;
@@ -68,9 +67,7 @@ pub fn parse_radian_history(path: &Path) -> Result<ParsedImport> {
             // Parse timestamp: "# time: 2024-01-15 10:30:00 UTC"
             let time_str = line.trim_start_matches("# time: ").trim();
             let time_str = time_str.trim_end_matches(" UTC");
-            current_timestamp = NaiveDateTime::parse_from_str(time_str, "%Y-%m-%d %H:%M:%S")
-                .ok()
-                .map(|naive| HistoryTimestamp::from_millis(naive.and_utc().timestamp_millis()));
+            current_timestamp = crate::datetime::parse_utc_datetime(time_str);
         } else if line.starts_with("# mode: ") {
             current_mode = Some(line.trim_start_matches("# mode: ").trim().to_string());
         } else if let Some(content) = line.strip_prefix('+') {

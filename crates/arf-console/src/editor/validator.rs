@@ -293,7 +293,7 @@ fn debug_log(msg: &str) {
         let _ = writeln!(
             f,
             "[{}] {}",
-            chrono::Local::now().format("%H:%M:%S%.3f"),
+            crate::datetime::format_local_now("%H:%M:%S%.3f"),
             msg
         );
     }
