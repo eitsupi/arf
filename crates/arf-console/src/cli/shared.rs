@@ -1,18 +1,15 @@
 use crate::app::explicit_r_source::RProvider;
-use clap::builder::TypedValueParser;
-use clap::{Args, ValueHint};
 use std::path::PathBuf;
 
-#[derive(Args, Debug)]
+#[derive(usage_rs::Args, Debug)]
 pub struct RSourceArgs {
     /// Path to configuration file
-    #[arg(
-        short,
-        long,
-        env = "ARF_CONFIG",
-        value_hint = ValueHint::FilePath,
-        value_parser = clap::builder::OsStringValueParser::new().map(PathBuf::from)
-    )]
+    ///
+    /// Env: ARF_CONFIG
+    // ARF_CONFIG is applied after parsing rather than through `env`, so that
+    // only commands that load the configuration read it and the console can
+    // tell an explicit --config from the environment.
+    #[usage(short, long, value_hint = usage_rs::ValueHint::FilePath)]
     pub config: Option<PathBuf>,
 
     /// Highest-priority R source: use this explicit R_HOME path
@@ -23,10 +20,10 @@ pub struct RSourceArgs {
     /// r_source_overrides and startup.r_source.
     ///
     /// Config: startup.r_source
-    #[arg(
+    #[usage(
         long = "r-home",
-        value_hint = ValueHint::DirPath,
-        conflicts_with_all = ["r_version", "r_provider"]
+        value_hint = usage_rs::ValueHint::DirPath,
+        conflicts("--with-r-version", "--r-provider")
     )]
     pub r_home: Option<PathBuf>,
 
@@ -44,7 +41,12 @@ pub struct RSourceArgs {
     /// r_source_overrides and startup.r_source.
     ///
     /// Config: startup.r_source
-    #[arg(long = "with-r-version", conflicts_with_all = ["r_home", "r_provider"])]
+    #[usage(
+        long = "with-r-version",
+        value_name = "R_VERSION",
+        conflicts("--r-home", "--r-provider"),
+        complete = super::completions::r_version_candidates
+    )]
     pub r_version: Option<String>,
 
     /// Use R from an externally activated provider environment
@@ -53,7 +55,11 @@ pub struct RSourceArgs {
     ///
     /// Takes precedence over ARF_R_HOME, ARF_R_VERSION, ARF_R_PROVIDER,
     /// r_source_overrides and startup.r_source.
-    #[arg(long = "r-provider", value_enum, conflicts_with_all = ["r_home", "r_version"])]
+    #[usage(
+        long = "r-provider",
+        value_enum,
+        conflicts("--r-home", "--with-r-version")
+    )]
     pub r_provider: Option<RProvider>,
 
     /// Disable experimental directory-level R source overrides
@@ -63,14 +69,14 @@ pub struct RSourceArgs {
     /// ARF_R_PROVIDER still applies.
     ///
     /// Config: [experimental].r_source_overrides
-    #[arg(long = "no-r-source-overrides")]
+    #[usage(long = "no-r-source-overrides")]
     pub no_r_source_overrides: bool,
 
     /// Test-support flag for reproducing a machine with no R installed
     ///
     /// Integration tests spawn the real binary as a child process, so no in-process injection
     /// point works. Using this normally breaks the fidelity of `arf r resolve`, so it is hidden.
-    #[arg(long = "no-r-auto-discovery", hide = true)]
+    #[usage(long = "no-r-auto-discovery", hide)]
     pub no_r_auto_discovery: bool,
 }
 
@@ -81,42 +87,42 @@ pub struct RSourceArgs {
 /// reaches for first. The individual initialization flags (`--no-environ`, `--no-site-file`, and
 /// `--no-init-file`) appear only in long help. The memory-tuning flags (`--max-connections`,
 /// `--max-ppsize`, `--min-nsize`, and `--min-vsize`) are hidden from both short and long help.
-#[derive(Args, Debug)]
+#[derive(usage_rs::Args, Debug)]
 pub struct RCompatArgs {
     /// Start R in vanilla mode (no init files, no save/restore)
-    #[arg(long = "vanilla")]
+    #[usage(long = "vanilla")]
     pub vanilla: bool,
 
     /// [R] Don't read the site and user environment files
-    #[arg(long = "no-environ", hide_short_help = true)]
+    #[usage(long = "no-environ", hide_short_help)]
     pub no_environ: bool,
 
     /// [R] Don't read the site-wide Rprofile
-    #[arg(long = "no-site-file", hide_short_help = true)]
+    #[usage(long = "no-site-file", hide_short_help)]
     pub no_site_file: bool,
 
     /// [R] Don't read the user's .Rprofile
-    #[arg(long = "no-init-file", hide_short_help = true)]
+    #[usage(long = "no-init-file", hide_short_help)]
     pub no_init_file: bool,
 
     /// [R] Set max number of connections to N
-    #[arg(long = "max-connections", hide = true)]
+    #[usage(long = "max-connections", hide)]
     pub max_connections: Option<u32>,
 
     /// [R] Set max size of protect stack to N
-    #[arg(long = "max-ppsize", hide = true)]
+    #[usage(long = "max-ppsize", hide)]
     pub max_ppsize: Option<u32>,
 
     /// [R] Set min number of fixed size obj's ("cons cells") to N
-    #[arg(long = "min-nsize", hide = true)]
+    #[usage(long = "min-nsize", hide)]
     pub min_nsize: Option<String>,
 
     /// [R] Set vector heap minimum to N bytes; '4M' = 4 MegaB
-    #[arg(long = "min-vsize", hide = true)]
+    #[usage(long = "min-vsize", hide)]
     pub min_vsize: Option<String>,
 }
 
-#[derive(Args, Debug)]
+#[derive(usage_rs::Args, Debug)]
 pub struct HistoryOptions {
     /// Custom history directory (overrides the default location)
     ///
@@ -124,18 +130,17 @@ pub struct HistoryOptions {
     /// stores shell history at `{dir}/shell.db`.
     ///
     /// Config: history.mode = { dir = "..." }
-    #[arg(
+    #[usage(
         long = "history-dir",
-        value_hint = ValueHint::DirPath,
+        value_hint = usage_rs::ValueHint::DirPath,
         env = "ARF_HISTORY_DIR",
-        hide_short_help = true,
-        value_parser = clap::builder::NonEmptyStringValueParser::new().map(PathBuf::from),
+        hide_short_help
     )]
     pub history_dir: Option<PathBuf>,
 
     /// Keep history only in memory for this session (no history loaded or saved)
     ///
     /// Overrides config: history.mode = "volatile"
-    #[arg(long = "no-history", hide_short_help = true)]
+    #[usage(long = "no-history", hide_short_help)]
     pub no_history: bool,
 }

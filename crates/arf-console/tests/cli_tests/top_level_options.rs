@@ -20,7 +20,7 @@ fn test_top_level_options_are_rejected_before_subcommands_that_ignore_them() {
             expected: &[
                 "--r-home",
                 "before the 'headless' subcommand",
-                "arf headless --r-home <R_HOME>",
+                "arf headless --r-home",
             ],
             forbidden: &[],
         },
@@ -51,9 +51,8 @@ fn test_top_level_options_are_rejected_before_subcommands_that_ignore_them() {
             env: &[],
             args: &["--config", "x", "config", "check"],
             expected: &[
-                "Usage: arf config check",
                 "before the 'config check' subcommand",
-                "arf config check --config <CONFIG>",
+                "arf config check --config",
             ],
             forbidden: &["arf --config"],
         },
@@ -70,7 +69,6 @@ fn test_top_level_options_are_rejected_before_subcommands_that_ignore_them() {
             args: &["--no-banner", "ipc", "list"],
             expected: &[
                 "--no-banner",
-                "Usage: arf ipc list",
                 "not used by the 'ipc list' subcommand",
                 "arf --no-banner",
             ],
@@ -105,7 +103,7 @@ fn test_top_level_options_are_rejected_before_subcommands_that_ignore_them() {
             expected: &[
                 "--ipc-bind",
                 "before the 'headless' subcommand",
-                "arf headless --ipc-bind <BIND>",
+                "arf headless --ipc-bind",
             ],
             forbidden: &[],
         },
@@ -157,7 +155,7 @@ fn test_top_level_options_are_rejected_before_subcommands_that_ignore_them() {
         assert_eq!(
             output.status.code(),
             Some(2),
-            "{}: scope errors should use clap's exit code: {stderr}",
+            "{}: scope errors should use the usage-error exit code: {stderr}",
             rejection.case
         );
         for text in rejection.expected {

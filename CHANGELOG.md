@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Shell completion scripts from `arf completions <shell>` now get candidates from the installed arf, such as the R versions rig has installed for `--with-r-version`. Regenerate scripts created by earlier versions.
+- `arf --help` and subcommand help pages now use a new layout.
+
+### Fixed
+
+- fish completion now works with fish 4, including after `--r-home` and `--r-provider`.
+- Shell completion no longer offers hidden options.
+- An empty `ARF_HISTORY_DIR` no longer breaks commands that do not use history, such as `arf completions` and `arf ipc`.
+
 ## [0.7.3] - 2026-12-14
 
 ### Added

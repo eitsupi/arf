@@ -52,8 +52,7 @@ pulldown-cmark = "0.13"
 nucleo-matcher = "0.3"
 
 # CLI
-clap = { version = "4.5", features = ["derive", "env"] }
-clap_complete = "4.5"
+usage-rs = { version = "7.6.0", features = ["completions"] }
 
 # Database
 # NOTE: must be upgraded together with reedline; see the comment there.

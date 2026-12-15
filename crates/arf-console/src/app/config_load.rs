@@ -299,7 +299,6 @@ pub(crate) fn load_config_collecting_diagnostics(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clap::Parser;
 
     #[test]
     fn setup_error_reports_pending_diagnostics_once() {
@@ -383,7 +382,12 @@ Warning: Failed to load config from <CONFIG>: experimental.r_source_overrides en
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("arf.toml");
         std::fs::write(&path, "[history]\ndisabled = true\n").unwrap();
-        let cli = Cli::try_parse_from(["arf", "--config", path.to_str().unwrap()]).unwrap();
+        let cli = Cli::try_parse_from(&[
+            std::ffi::OsStr::new("arf"),
+            std::ffi::OsStr::new("--config"),
+            path.as_os_str(),
+        ])
+        .unwrap();
 
         let report = load_config_with_fallback(&cli);
 

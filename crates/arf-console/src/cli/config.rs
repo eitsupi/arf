@@ -1,34 +1,37 @@
-use clap::builder::TypedValueParser;
-use clap::{Args, Subcommand, ValueHint};
 use std::path::PathBuf;
 
-#[derive(Args, Debug)]
+#[derive(usage_rs::Args, Debug)]
+#[usage(args_override_self = false)]
 pub(crate) struct ConfigArgs {
-    #[command(subcommand)]
+    #[usage(subcommand)]
     pub(crate) action: ConfigAction,
 }
 
-#[derive(Subcommand, Debug)]
+#[derive(usage_rs::Subcommands, Debug)]
 pub(crate) enum ConfigAction {
     /// Generate a default configuration file
-    Init {
-        /// Overwrite existing configuration file
-        #[arg(long, short)]
-        force: bool,
-    },
+    Init(ConfigInitArgs),
     /// Validate the configuration file
     ///
     /// Check the config file for syntax errors and report any issues.
     /// Exit code 0 means valid, non-zero means file not found or has errors.
-    Check {
-        /// Path to configuration file to check (defaults to XDG config location)
-        #[arg(
-            short,
-            long,
-            env = "ARF_CONFIG",
-            value_hint = ValueHint::FilePath,
-            value_parser = clap::builder::OsStringValueParser::new().map(PathBuf::from)
-        )]
-        config: Option<PathBuf>,
-    },
+    Check(ConfigCheckArgs),
+}
+
+#[derive(usage_rs::Args, Debug)]
+#[usage(args_override_self = false)]
+pub(crate) struct ConfigInitArgs {
+    /// Overwrite existing configuration file
+    #[usage(long, short)]
+    pub(crate) force: bool,
+}
+
+#[derive(usage_rs::Args, Debug)]
+#[usage(args_override_self = false)]
+pub(crate) struct ConfigCheckArgs {
+    /// Path to configuration file to check (defaults to XDG config location)
+    ///
+    /// Env: ARF_CONFIG
+    #[usage(short, long, value_hint = usage_rs::ValueHint::FilePath)]
+    pub(crate) config: Option<PathBuf>,
 }

@@ -3,7 +3,7 @@ use crate::app::explicit_r_source::RProvider;
 
 #[test]
 fn configured_provider_names_match_explicit_provider_names() {
-    for provider in <RProvider as clap::ValueEnum>::value_variants() {
+    for provider in RProvider::ALL {
         let configured: RSourceOverride =
             serde_json::from_value(serde_json::json!({ "provider": provider.as_str() })).unwrap();
         assert_eq!(ProviderSpec::from(&configured).name, provider.as_str());

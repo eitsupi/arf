@@ -1,4 +1,4 @@
-//! Command-line interface definition using clap.
+//! Command-line interface definition using usage-rs.
 
 mod completions;
 mod config;
@@ -9,127 +9,152 @@ mod r_args;
 mod resolve;
 mod shared;
 
-pub(crate) use config::ConfigAction;
-pub(crate) use history::{HistoryAction, ImportSource};
-pub(crate) use ipc::{IpcAction, RHelpAction};
+pub(crate) use config::{ConfigAction, ConfigCheckArgs, ConfigInitArgs};
+pub(crate) use history::{
+    HistoryAction, HistoryExportArgs, HistoryImportArgs, HistoryMigrateArgs, ImportSource,
+};
+pub(crate) use ipc::{
+    IpcAction, IpcAttachArgs, IpcCallArgs, IpcEvalArgs, IpcHistoryArgs, IpcInterruptArgs,
+    IpcSendArgs, IpcSessionArgs, IpcShutdownArgs, RHelpAction, RHelpSearchArgs, RHelpShowArgs,
+};
 pub(crate) use r_args::RArgsBuilder;
 pub(crate) use resolve::RCommand;
 pub(crate) use shared::RSourceArgs;
 
-use clap::{ArgAction, Parser, Subcommand, ValueHint};
-#[cfg(test)]
-use clap_complete::Shell;
 use std::path::PathBuf;
 
+/// Print a command-line usage error and exit with the usage-error status 2.
+///
+/// `path` is the selected subcommand path (empty for the console), used to
+/// point at the help page that describes the command.
+pub(crate) fn exit_usage_error(message: impl std::fmt::Display, path: &str) -> ! {
+    let command = if path.is_empty() {
+        "arf".to_owned()
+    } else {
+        format!("arf {path}")
+    };
+    eprintln!("error: {message}\n\nFor more information, try '{command} --help'.");
+    std::process::exit(2)
+}
+
 /// A cross-platform R console written in Rust.
-#[derive(Parser, Debug)]
-#[command(name = "arf")]
-#[command(author, version, about, long_about = None)]
+#[derive(usage_rs::Cli, Debug)]
+#[usage(
+    bin = "arf",
+    version,
+    completion,
+    unknown_flags = "error",
+    args_override_self = false
+)]
 pub struct Cli {
     /// Evaluate R expression and exit
-    #[arg(short = 'e', long = "eval")]
+    #[usage(short = 'e', long = "eval")]
     pub eval: Option<String>,
 
     /// [R] Take input from FILE
-    #[arg(short = 'f', long = "file", value_hint = ValueHint::FilePath, conflicts_with = "eval", hide_short_help = true)]
+    #[usage(short = 'f', long = "file", value_hint = usage_rs::ValueHint::FilePath, conflicts("--eval"), hide_short_help)]
     pub file: Option<PathBuf>,
 
     /// Set reprex mode (off, on, or format).
     ///
     /// Config: startup.reprex
-    #[arg(long, value_name = "MODE")]
+    #[usage(long, value_enum, value_name = "MODE")]
     pub reprex: Option<crate::config::ReprexMode>,
 
     /// Shared R source options
-    #[command(flatten)]
+    #[usage(flatten)]
     pub r_source: shared::RSourceArgs,
 
     /// Suppress the startup banner
     ///
     /// Config: show_banner
-    #[arg(long)]
+    #[usage(long)]
     pub no_banner: bool,
 
     // R-compatible flags; see shared::RCompatArgs.
-    #[command(flatten)]
+    #[usage(flatten)]
     pub r_compat: shared::RCompatArgs,
 
     /// [R] Don't print R startup message
-    #[arg(short = 'q', long = "quiet", alias = "silent", hide_short_help = true)]
+    #[usage(short = 'q', long = "quiet", alias = "silent", hide_short_help)]
     pub quiet: bool,
 
     /// [R] Don't save workspace at end of session (default)
-    #[arg(long = "no-save", hide_short_help = true)]
+    #[usage(long = "no-save", hide_short_help)]
     pub no_save: bool,
 
     /// [R] Save workspace at end of session
-    #[arg(long = "save", conflicts_with = "no_save", hide_short_help = true)]
+    #[usage(long = "save", conflicts("--no-save"), hide_short_help)]
     pub save: bool,
 
     /// [R] Don't restore previously saved objects (default)
-    #[arg(long = "no-restore", hide_short_help = true)]
+    #[usage(long = "no-restore", hide_short_help)]
     pub no_restore: bool,
 
     /// [R] Don't restore previously saved objects
-    #[arg(long = "no-restore-data", hide_short_help = true)]
+    #[usage(long = "no-restore-data", hide_short_help)]
     pub no_restore_data: bool,
 
     /// [R] Restore previously saved objects
-    #[arg(long = "restore-data", conflicts_with_all = ["no_restore", "no_restore_data"], hide_short_help = true)]
+    #[usage(
+        long = "restore-data",
+        conflicts("--no-restore", "--no-restore-data"),
+        hide_short_help
+    )]
     pub restore_data: bool,
 
     /// [R] Force R to run interactively (no-op, always interactive)
-    #[arg(long = "interactive", hide = true)]
+    #[usage(long = "interactive", hide)]
     pub interactive: bool,
 
     /// [R] Don't echo input (no-op, arf controls its own echo)
-    #[arg(long = "no-echo", hide_short_help = true)]
+    #[usage(long = "no-echo", hide_short_help)]
     pub no_echo: bool,
 
     /// [R] Combine --quiet --no-save --no-restore (deprecated in R 4.0, use --no-echo)
-    #[arg(long = "slave", hide = true)]
+    #[usage(long = "slave", hide)]
     pub slave: bool,
 
     /// [R] Restore previously saved objects (opposite of --no-restore)
-    #[arg(long = "restore", conflicts_with_all = ["no_restore", "no_restore_data"], hide = true)]
+    #[usage(long = "restore", conflicts("--no-restore", "--no-restore-data"), hide)]
     pub restore: bool,
 
     /// [R] Print more information about progress (no-op)
-    #[arg(long = "verbose", hide = true)]
+    #[usage(long = "verbose", hide)]
     pub verbose: bool,
 
     /// [R] Specify encoding to be used for stdin (no-op)
-    #[arg(long = "encoding", hide = true)]
+    #[usage(long = "encoding", hide)]
     pub encoding: Option<String>,
 
     /// [R] Run R through debugger NAME (no-op)
-    #[arg(short = 'd', long = "debugger", hide = true)]
+    #[usage(short = 'd', long = "debugger", hide)]
     pub debugger: Option<String>,
 
     /// [R] Pass ARGS as arguments to the debugger (no-op)
-    #[arg(long = "debugger-args", hide = true)]
+    #[usage(long = "debugger-args", hide)]
     pub debugger_args: Option<String>,
 
     /// [R] Use TYPE as GUI (no-op)
-    #[arg(short = 'g', long = "gui", hide = true)]
+    #[usage(short = 'g', long = "gui", hide)]
     pub gui: Option<String>,
 
     /// [R] Specify a sub-architecture (no-op)
-    #[arg(long = "arch", hide = true)]
+    #[usage(long = "arch", hide)]
     pub arch: Option<String>,
 
     /// [R] In R, skip the rest of the command line.
     /// arf accepts this flag for compatibility but does NOT consume trailing arguments;
     /// unknown flags after --args will still cause a parse error.
-    #[arg(long = "args", hide = true, num_args = 0)]
+    #[usage(long = "args", hide)]
     pub r_args_marker: bool,
 
     /// [R] Don't use readline (no-op)
-    #[arg(long = "no-readline", hide = true)]
+    #[usage(long = "no-readline", hide)]
     pub no_readline: bool,
 
     /// [R] Don't restore history (no-op)
-    #[arg(long = "no-restore-history", hide = true)]
+    #[usage(long = "no-restore-history", hide)]
     pub no_restore_history: bool,
 
     /// Enable IPC server for external tool access (AI agents, vscode-R, etc.)
@@ -137,21 +162,21 @@ pub struct Cli {
     /// Starts the IPC server alongside the interactive REPL, allowing
     /// external tools to call `arf ipc eval`, `arf ipc send`, etc.
     /// For headless (no REPL) usage, see `arf headless` instead.
-    #[arg(long = "with-ipc")]
+    #[usage(long = "with-ipc")]
     pub with_ipc: bool,
 
     /// Expose a named list of R functions to IPC clients.
     ///
     /// Evaluate EXPRESSION after startup profiles; it must return a named list
     /// of functions. Requires --with-ipc. Exposure failures abort startup.
-    #[arg(long = "ipc-expose", value_name = "EXPRESSION")]
+    #[usage(long = "ipc-expose", value_name = "EXPRESSION")]
     pub ipc_expose: Option<String>,
 
     /// Bind IPC socket to a specific path instead of the default (requires --with-ipc)
     ///
     /// Unix: filesystem path (e.g. /tmp/my-arf.sock)
     /// Windows: named pipe path (e.g. \\.\pipe\my-arf)
-    #[arg(long = "ipc-bind", value_hint = ValueHint::FilePath)]
+    #[usage(long = "ipc-bind", value_hint = usage_rs::ValueHint::FilePath)]
     pub ipc_bind: Option<String>,
 
     /// Write server PID to a file on startup (requires --with-ipc)
@@ -159,38 +184,35 @@ pub struct Cli {
     /// The file is removed when the REPL exits. Startup fails if the file
     /// cannot be written, so the editor is guaranteed to own the session or
     /// get an error — there is no silent fallback.
-    #[arg(long = "ipc-pid-file", value_hint = ValueHint::FilePath)]
+    #[usage(long = "ipc-pid-file", value_hint = usage_rs::ValueHint::FilePath)]
     pub ipc_pid_file: Option<PathBuf>,
 
     /// Add an exact function target to the IPC evaluate allowlist. May be
     /// repeated; package-qualified targets use `package::function`.
-    #[arg(
-        long = "ipc-eval-allow-function",
-        action = ArgAction::Append
-    )]
+    #[usage(long = "ipc-eval-allow-function", var)]
     pub ipc_eval_allow_function: Vec<String>,
 
     /// Disable the IPC evaluate allowlist for this server startup only.
-    #[arg(long = "ipc-eval-unrestricted")]
+    #[usage(long = "ipc-eval-unrestricted")]
     pub ipc_eval_unrestricted: bool,
 
     /// Disable auto-matching of brackets and quotes (for testing)
-    #[arg(long = "no-auto-match", hide = true)]
+    #[usage(long = "no-auto-match", hide)]
     pub no_auto_match: bool,
 
     /// Disable completion menu (for testing)
-    #[arg(long = "no-completion", hide = true)]
+    #[usage(long = "no-completion", hide)]
     pub no_completion: bool,
 
-    #[command(flatten)]
+    #[usage(flatten)]
     pub history: shared::HistoryOptions,
 
     /// Subcommands
-    #[command(subcommand)]
+    #[usage(subcommand)]
     pub command: Option<Commands>,
 }
 
-#[derive(Subcommand, Debug)]
+#[derive(usage_rs::Subcommands, Debug)]
 pub enum Commands {
     /// Generate shell completion scripts
     Completions(completions::CompletionsArgs),
@@ -203,22 +225,22 @@ pub enum Commands {
     /// Evaluate R code, send user input, or query session info in a running
     /// arf instance. The target session must have IPC enabled — via
     /// `arf headless`, `arf --with-ipc`, or the `:ipc start` meta command.
-    #[command(after_long_help = "\
+    #[usage(after_long_help = "\
 Quick start:
-  # 1. Start a headless session (or use --with-ipc with the REPL)
-  $ arf headless --ipc-eval-allow-function '+' &
+    # 1. Start a headless session (or use --with-ipc with the REPL)
+    $ arf headless --ipc-eval-allow-function '+' &
 
-  # 2. Check the session is running
-  $ arf ipc list
+    # 2. Check the session is running
+    $ arf ipc list
 
-  # 3. Evaluate R code and get structured JSON output
-  $ arf ipc eval '1 + 1'
+    # 3. Evaluate R code and get structured JSON output
+    $ arf ipc eval '1 + 1'
 
-  # 4. Check session status (R version, loaded packages, etc.)
-  $ arf ipc session
+    # 4. Check session status (R version, loaded packages, etc.)
+    $ arf ipc session
 
-  # 5. Shut down when done
-  $ arf ipc shutdown
+    # 5. Shut down when done
+    $ arf ipc shutdown
 
 Single-shot commands output JSON to stdout (pretty-printed on terminal, compact \
 when piped). The attach bridge always emits newline-delimited JSON-RPC. \
@@ -238,7 +260,7 @@ and `arf ipc` readers.")]
     /// Useful for AI agents that only need IPC access, or for
     /// CI environments where a terminal is not available.
     /// Exit with Ctrl+C or `arf ipc shutdown`.
-    #[command(after_long_help = "\
+    #[usage(after_long_help = "\
 Examples:
   Start headless and evaluate R code:
     $ arf headless --ipc-eval-allow-function '+' --ipc-eval-allow-function 'Sys.time' &
@@ -267,71 +289,85 @@ Examples:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsStr;
 
+    /// Parse a full argv, including the program name.
+    fn parse(argv: &[&str]) -> Result<Cli, String> {
+        let words: Vec<&OsStr> = argv.iter().map(OsStr::new).collect();
+        Cli::try_parse_from(&words).map_err(|error| format!("{error:?}"))
+    }
+
+    /// Render the long help page of a subcommand path without styling.
+    fn help_page(subcommand_path: &[&str]) -> String {
+        let mut command = Cli::command();
+        for &name in subcommand_path {
+            command = command
+                .subcommands
+                .iter()
+                .find(|subcommand| subcommand.name == name)
+                .expect("Subcommand not found");
+        }
+        without_version(
+            &Cli::render_help_styled(command, true, usage_rs::help::Style::PLAIN)
+                .expect("help page should render"),
+        )
+    }
+
+    /// Keep snapshots stable across releases.
+    fn without_version(text: &str) -> String {
+        text.replace(env!("CARGO_PKG_VERSION"), "[VERSION]")
+    }
+
+    /// The portable spec documents every command, flag, choice, and
+    /// completion hint in one reviewable file.
     #[test]
-    fn test_completions_bash_snapshot() {
-        let completions = Cli::generate_completions_string(Shell::Bash);
+    fn test_usage_spec_snapshot() {
         insta::with_settings!({snapshot_path => "../snapshots"}, {
-            insta::assert_snapshot!("completions_bash", completions);
+            insta::assert_snapshot!("usage_spec", without_version(&Cli::to_kdl()));
         });
     }
 
     #[test]
-    fn test_completions_zsh_snapshot() {
-        let completions = Cli::generate_completions_string(Shell::Zsh);
-        insta::with_settings!({snapshot_path => "../snapshots"}, {
-            insta::assert_snapshot!("completions_zsh", completions);
-        });
-    }
-
-    #[test]
-    fn test_completions_fish_snapshot() {
-        let completions = Cli::generate_completions_string(Shell::Fish);
-        insta::with_settings!({snapshot_path => "../snapshots"}, {
-            insta::assert_snapshot!("completions_fish", completions);
-        });
-    }
-
-    #[test]
-    fn test_completions_powershell_snapshot() {
-        let completions = Cli::generate_completions_string(Shell::PowerShell);
-        insta::with_settings!({snapshot_path => "../snapshots"}, {
-            insta::assert_snapshot!("completions_powershell", completions);
-        });
+    fn test_completion_scripts_call_back_into_arf() {
+        for shell in [
+            completions::CompletionShell::Bash,
+            completions::CompletionShell::Elvish,
+            completions::CompletionShell::Fish,
+            completions::CompletionShell::PowerShell,
+            completions::CompletionShell::Zsh,
+        ] {
+            let script = Cli::completion_script(shell.into());
+            assert!(
+                script.contains("arf") && script.contains("__complete_word__"),
+                "{shell:?} script should ask arf for candidates: {script}"
+            );
+        }
     }
 
     #[test]
     fn test_help_history_import_snapshot() {
-        let help = Cli::generate_help_string(&["history", "import"]);
         insta::with_settings!({snapshot_path => "../snapshots"}, {
-            insta::assert_snapshot!("help_history_import", help);
+            insta::assert_snapshot!("help_history_import", help_page(&["history", "import"]));
         });
     }
 
     #[test]
     fn test_help_headless_snapshot() {
-        let mut guard = crate::test_utils::lock_env();
-        guard.unset("ARF_R_HOME");
-        guard.unset("ARF_R_VERSION");
-        guard.unset("ARF_CONFIG");
-        guard.unset("ARF_HISTORY_DIR");
-        let help = Cli::generate_help_string(&["headless"]);
         insta::with_settings!({snapshot_path => "../snapshots"}, {
-            insta::assert_snapshot!("help_headless", help);
+            insta::assert_snapshot!("help_headless", help_page(&["headless"]));
         });
     }
 
     #[test]
     fn test_help_ipc_snapshot() {
-        let help = Cli::generate_help_string(&["ipc"]);
         insta::with_settings!({snapshot_path => "../snapshots"}, {
-            insta::assert_snapshot!("help_ipc", help);
+            insta::assert_snapshot!("help_ipc", help_page(&["ipc"]));
         });
     }
 
     #[test]
     fn ipc_call_parses_json_and_independent_timeouts() {
-        let cli = Cli::try_parse_from([
+        let cli = parse(&[
             "arf",
             "ipc",
             "call",
@@ -340,7 +376,7 @@ mod tests {
             r#"{"x":[2,3]}"#,
             "--queue-timeout",
             "5000",
-            "--execution-timeout",
+            "--execution-timeout-ms",
             "1000",
             "--pid",
             "123",
@@ -349,76 +385,48 @@ mod tests {
         let Some(Commands::Ipc(args)) = cli.command else {
             panic!("expected ipc command");
         };
-        let IpcAction::Call {
+        let IpcAction::Call(crate::cli::IpcCallArgs {
             handler,
             args,
             queue_timeout,
             execution_timeout,
             pid,
-        } = args.action
+        }) = args.action
         else {
             panic!("expected ipc call");
         };
         assert_eq!(handler, "demo/add");
         assert_eq!(args, r#"{"x":[2,3]}"#);
-        assert_eq!(queue_timeout, Some(5000));
-        assert_eq!(execution_timeout, Some(1000));
+        assert_eq!(queue_timeout, Some(ipc::TimeoutMs(5000)));
+        assert_eq!(execution_timeout, Some(ipc::TimeoutMs(1000)));
         assert_eq!(pid, Some(123));
     }
 
     #[test]
     fn test_help_history_export_snapshot() {
-        let help = Cli::generate_help_string(&["history", "export"]);
         insta::with_settings!({snapshot_path => "../snapshots"}, {
-            insta::assert_snapshot!("help_history_export", help);
+            insta::assert_snapshot!("help_history_export", help_page(&["history", "export"]));
         });
     }
 
-    // clap renders the current value of an option's environment variable into
-    // the long help, so this snapshot only holds if those variables are unset.
-    // Clearing them keeps the test independent of the surrounding environment;
-    // the environment guard keeps the tests below from setting them concurrently.
+    /// Environment values are not rendered into help, so this snapshot does
+    /// not depend on the surrounding environment.
     #[test]
     fn test_help_long_snapshot() {
-        let mut guard = crate::test_utils::lock_env();
-        guard.unset("ARF_R_HOME");
-        guard.unset("ARF_R_VERSION");
-        guard.unset("ARF_CONFIG");
-        guard.unset("ARF_HISTORY_DIR");
-
-        let help = Cli::generate_help_string(&[]);
         insta::with_settings!({snapshot_path => "../snapshots"}, {
-            insta::assert_snapshot!("help_long", help);
+            insta::assert_snapshot!("help_long", help_page(&[]));
         });
-    }
-
-    #[test]
-    fn test_history_dir_rejects_empty_string() {
-        let mut guard = crate::test_utils::lock_env();
-        guard.unset("ARF_R_HOME");
-        guard.unset("ARF_R_VERSION");
-        guard.unset("ARF_CONFIG");
-        let result = Cli::try_parse_from(["arf", "--history-dir", ""]);
-        assert!(result.is_err(), "empty --history-dir should be rejected");
     }
 
     #[test]
     fn test_no_r_source_overrides_flag_is_available_on_normal_cli() {
-        let mut guard = crate::test_utils::lock_env();
-        guard.unset("ARF_R_HOME");
-        guard.unset("ARF_R_VERSION");
-        guard.unset("ARF_CONFIG");
-        let cli = Cli::try_parse_from(["arf", "--no-r-source-overrides"]).unwrap();
+        let cli = parse(&["arf", "--no-r-source-overrides"]).unwrap();
         assert!(cli.r_source.no_r_source_overrides);
     }
 
     #[test]
     fn test_no_r_source_overrides_flag_is_available_on_headless_cli() {
-        let mut guard = crate::test_utils::lock_env();
-        guard.unset("ARF_R_HOME");
-        guard.unset("ARF_R_VERSION");
-        guard.unset("ARF_CONFIG");
-        let cli = Cli::try_parse_from(["arf", "headless", "--no-r-source-overrides"]).unwrap();
+        let cli = parse(&["arf", "headless", "--no-r-source-overrides"]).unwrap();
         let Some(Commands::Headless(args)) = cli.command else {
             panic!("expected headless command");
         };
@@ -427,11 +435,7 @@ mod tests {
 
     #[test]
     fn test_r_resolve_subcommand_has_its_own_resolution_flags() {
-        let mut guard = crate::test_utils::lock_env();
-        guard.unset("ARF_R_HOME");
-        guard.unset("ARF_R_VERSION");
-        guard.unset("ARF_CONFIG");
-        let cli = Cli::try_parse_from([
+        let cli = parse(&[
             "arf",
             "r",
             "resolve",
@@ -456,24 +460,22 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn test_config_parsers_preserve_non_utf8_environment_path() {
+    fn test_config_environment_preserves_non_utf8_path() {
+        use crate::app::option_scope::apply_config_environment;
         use std::os::unix::ffi::OsStringExt;
 
-        let mut guard = crate::test_utils::lock_env();
-        guard.unset("ARF_R_HOME");
-        guard.unset("ARF_R_VERSION");
-        guard.unset("ARF_CONFIG");
         let config_path = std::ffi::OsString::from_vec(b"/tmp/arf-\xff.toml".to_vec());
-        guard.set("ARF_CONFIG", &config_path);
 
-        let cli = Cli::try_parse_from(["arf"]).unwrap();
+        let mut cli = parse(&["arf"]).unwrap();
+        apply_config_environment(&mut cli, Some(config_path.clone()));
         assert_eq!(cli.r_source.config, Some(PathBuf::from(&config_path)));
 
-        let cli = Cli::try_parse_from(["arf", "config", "check"]).unwrap();
+        let mut cli = parse(&["arf", "config", "check"]).unwrap();
+        apply_config_environment(&mut cli, Some(config_path.clone()));
         let Some(Commands::Config(args)) = cli.command else {
             panic!("expected config command");
         };
-        let ConfigAction::Check { config } = args.action else {
+        let ConfigAction::Check(crate::cli::ConfigCheckArgs { config }) = args.action else {
             panic!("expected config check action");
         };
         assert_eq!(config, Some(PathBuf::from(&config_path)));
@@ -484,21 +486,30 @@ mod tests {
     fn test_r_home_parser_preserves_non_utf8_command_line_path() {
         use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
-        let mut guard = crate::test_utils::lock_env();
-        guard.unset("ARF_R_HOME");
-        guard.unset("ARF_R_VERSION");
-        guard.unset("ARF_CONFIG");
-
         let path = std::ffi::OsString::from_vec(b"/tmp/R-\xff".to_vec());
-        let cli = Cli::try_parse_from([
-            std::ffi::OsString::from("arf"),
-            std::ffi::OsString::from("--r-home"),
-            path.clone(),
-        ])
-        .unwrap();
+        let cli = Cli::try_parse_from(&[OsStr::new("arf"), OsStr::new("--r-home"), &path]).unwrap();
         assert_eq!(
             cli.r_source
                 .r_home
+                .as_deref()
+                .unwrap()
+                .as_os_str()
+                .as_bytes(),
+            path.as_os_str().as_bytes()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_history_dir_parser_preserves_non_utf8_command_line_path() {
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+
+        let path = std::ffi::OsString::from_vec(b"/tmp/history-\xff".to_vec());
+        let cli =
+            Cli::try_parse_from(&[OsStr::new("arf"), OsStr::new("--history-dir"), &path]).unwrap();
+        assert_eq!(
+            cli.history
+                .history_dir
                 .as_deref()
                 .unwrap()
                 .as_os_str()
@@ -512,18 +523,8 @@ mod tests {
     fn test_r_home_parser_preserves_non_unicode_command_line_path() {
         use std::os::windows::ffi::{OsStrExt, OsStringExt};
 
-        let mut guard = crate::test_utils::lock_env();
-        guard.unset("ARF_R_HOME");
-        guard.unset("ARF_R_VERSION");
-        guard.unset("ARF_CONFIG");
-
         let path = std::ffi::OsString::from_wide(&[b'C' as u16, b':' as u16, 0xD800]);
-        let cli = Cli::try_parse_from([
-            std::ffi::OsString::from("arf"),
-            std::ffi::OsString::from("--r-home"),
-            path.clone(),
-        ])
-        .unwrap();
+        let cli = Cli::try_parse_from(&[OsStr::new("arf"), OsStr::new("--r-home"), &path]).unwrap();
         assert_eq!(
             cli.r_source
                 .r_home
@@ -538,38 +539,18 @@ mod tests {
 
     #[test]
     fn test_no_r_source_overrides_does_not_conflict_with_r_home() {
-        let mut guard = crate::test_utils::lock_env();
-        guard.unset("ARF_R_HOME");
-        guard.unset("ARF_R_VERSION");
-        guard.unset("ARF_CONFIG");
-        let cli =
-            Cli::try_parse_from(["arf", "--no-r-source-overrides", "--r-home", "/tmp/r-home"]);
-        assert!(cli.is_ok());
+        assert!(parse(&["arf", "--no-r-source-overrides", "--r-home", "/tmp/r-home"]).is_ok());
     }
 
     #[test]
     fn test_r_home_conflicts_with_with_r_version() {
-        let mut guard = crate::test_utils::lock_env();
-        guard.unset("ARF_R_HOME");
-        guard.unset("ARF_R_VERSION");
-        guard.unset("ARF_CONFIG");
-
-        assert!(Cli::try_parse_from(["arf", "--r-home", "/r", "--with-r-version", "4.5"]).is_err());
+        assert!(parse(&["arf", "--r-home", "/r", "--with-r-version", "4.5"]).is_err());
     }
 
     #[test]
     fn test_r_provider_conflicts_with_other_explicit_sources() {
-        let mut guard = crate::test_utils::lock_env();
-        guard.unset("ARF_R_HOME");
-        guard.unset("ARF_R_VERSION");
-        guard.unset("ARF_R_PROVIDER");
-        guard.unset("ARF_CONFIG");
-
-        assert!(Cli::try_parse_from(["arf", "--r-provider", "pixi", "--r-home", "/r"]).is_err());
-        assert!(
-            Cli::try_parse_from(["arf", "--r-provider", "pixi", "--with-r-version", "4.5"])
-                .is_err()
-        );
+        assert!(parse(&["arf", "--r-provider", "pixi", "--r-home", "/r"]).is_err());
+        assert!(parse(&["arf", "--r-provider", "pixi", "--with-r-version", "4.5"]).is_err());
     }
 
     #[test]
@@ -578,9 +559,8 @@ mod tests {
         guard.unset("ARF_R_HOME");
         guard.unset("ARF_R_VERSION");
         guard.set("ARF_R_PROVIDER", "pixi");
-        guard.unset("ARF_CONFIG");
 
-        let mut cli = Cli::try_parse_from(["arf", "headless"]).unwrap();
+        let mut cli = parse(&["arf", "headless"]).unwrap();
         let Some(Commands::Headless(args)) = &mut cli.command else {
             panic!("expected headless command");
         };
@@ -602,7 +582,7 @@ mod tests {
     /// Parse `argv`, normalize its R source arguments, and return the
     /// resulting `(r_home, r_version)`.
     fn normalized_r_source(argv: &[&str]) -> (Option<PathBuf>, Option<String>) {
-        let mut cli = Cli::try_parse_from(argv).unwrap();
+        let mut cli = parse(argv).unwrap();
         let args = match &mut cli.command {
             None => &mut cli.r_source,
             Some(Commands::Headless(args)) => &mut args.r_source,
@@ -688,7 +668,6 @@ mod tests {
             guard.unset("ARF_R_HOME");
             guard.unset("ARF_R_VERSION");
             guard.unset("ARF_R_PROVIDER");
-            guard.unset("ARF_CONFIG");
             if let Some(value) = env_home {
                 guard.set("ARF_R_HOME", value);
             }
@@ -706,11 +685,8 @@ mod tests {
     #[test]
     fn test_headless_history_dir_reads_environment_value() {
         let mut guard = crate::test_utils::lock_env();
-        guard.unset("ARF_R_HOME");
-        guard.unset("ARF_R_VERSION");
-        guard.unset("ARF_CONFIG");
         guard.set("ARF_HISTORY_DIR", "/env/history");
-        let cli = Cli::try_parse_from(["arf", "headless"]).unwrap();
+        let cli = parse(&["arf", "headless"]).unwrap();
         let Some(Commands::Headless(args)) = cli.command else {
             panic!("expected headless command");
         };
