@@ -73,3 +73,46 @@ impl HistoryStore {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{InvalidSince, parse_since};
+
+    #[test]
+    fn since_accepts_rfc3339_datetimes_and_utc_dates() {
+        let cases = [
+            ("2026-03-29", 1_774_742_400_000),
+            ("2026-03-29T00:00:00Z", 1_774_742_400_000),
+            ("2026-03-29T09:00:00+09:00", 1_774_742_400_000),
+            ("2026-03-28T19:30:00-04:30", 1_774_742_400_000),
+            ("2026-03-29t00:00:00z", 1_774_742_400_000),
+            ("2026-03-29 00:00:00Z", 1_774_742_400_000),
+            ("2026-03-29T00:00:00.123456789Z", 1_774_742_400_123),
+            ("1970-01-01T00:00:00Z", 0),
+            ("1969-12-31T23:59:59.9995Z", -1),
+            ("1969-12-31", -86_400_000),
+            ("2026-3-29", 1_774_742_400_000),
+        ];
+        for (since, millis) in cases {
+            assert_eq!(
+                parse_since(since).map(|time| time.to_millis()),
+                Ok(millis),
+                "{since}"
+            );
+        }
+    }
+
+    #[test]
+    fn since_rejects_other_text() {
+        for since in [
+            "",
+            "yesterday",
+            "2026-02-30",
+            "2026-03-29T00:00:00",
+            "2026-03-29 ",
+            "2026-03-29T24:00:00Z",
+        ] {
+            assert_eq!(parse_since(since), Err(InvalidSince), "{since:?}");
+        }
+    }
+}
