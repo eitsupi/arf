@@ -213,7 +213,7 @@ fn stale_duplicate_repair_skips_when_timestamp_changed() {
         .unwrap()
         .execute(
             r#"UPDATE history SET start_timestamp = ? WHERE id = ?"#,
-            rusqlite::params![changed_timestamp.timestamp_millis(), 1_i64],
+            rusqlite::params![changed_timestamp.to_millis(), 1_i64],
         )
         .unwrap();
 
@@ -484,7 +484,7 @@ fn dry_run_repair_matches_real_import_and_keeps_source_read_only() {
         ExportColumns::Full,
         &[DbRow {
             command: "dry repair",
-            timestamp_ms: Some(timestamp.timestamp_millis()),
+            timestamp_ms: Some(timestamp.to_millis()),
             session_id: source_item.session_id.map(Into::into),
             hostname: source_item.hostname.as_deref(),
             cwd: source_item.cwd.as_deref(),

@@ -23,7 +23,7 @@ pub(super) fn setup_history(
         history_path,
         crate::history::artifact::HistoryKind::R,
         session_id,
-        Some(chrono::Utc::now()),
+        Some(reedline::HistoryTimestamp::now()),
     );
     let line_editor = runtime.attach_to_editor(line_editor);
     (line_editor, runtime)

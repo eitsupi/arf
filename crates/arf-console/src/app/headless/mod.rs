@@ -285,7 +285,7 @@ fn initialize_history(
         "r.db",
         crate::history::artifact::HistoryKind::R,
         session_id,
-        Some(chrono::Utc::now()),
+        Some(reedline::HistoryTimestamp::now()),
     );
     if let Some(history) = history_runtime.store() {
         ipc::set_headless_history(history);

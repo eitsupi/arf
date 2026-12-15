@@ -330,11 +330,7 @@ fn strict_session_search_handles_future_time_without_rows() {
             Some(current),
             false,
             50,
-            Some(
-                chrono::DateTime::parse_from_rfc3339("2999-01-01T00:00:00Z")
-                    .unwrap()
-                    .with_timezone(&chrono::Utc),
-            ),
+            Some(crate::history::parse_since("2999-01-01T00:00:00Z").unwrap()),
         )
         .unwrap();
     assert!(rows.is_empty());

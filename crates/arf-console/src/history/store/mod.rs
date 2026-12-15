@@ -36,7 +36,7 @@ impl HistoryStore {
         path: PathBuf,
         history_kind: HistoryKind,
         session_id: Option<HistorySessionId>,
-        session_timestamp: Option<chrono::DateTime<chrono::Utc>>,
+        session_timestamp: Option<reedline::HistoryTimestamp>,
     ) -> Result<Self> {
         artifact::prepare_history_path(&path, history_kind).map_err(|error| {
             reedline::ReedlineError(reedline::ReedlineErrorVariants::HistoryDatabaseError(
@@ -54,7 +54,7 @@ impl HistoryStore {
     /// Create an arf-owned in-memory SQLite history store.
     pub fn in_memory(
         session_id: Option<HistorySessionId>,
-        _session_timestamp: Option<chrono::DateTime<chrono::Utc>>,
+        _session_timestamp: Option<reedline::HistoryTimestamp>,
     ) -> Result<Self> {
         Ok(Self {
             inner: Arc::new(Mutex::new(SqliteBackedHistory::in_memory()?)),
@@ -194,7 +194,7 @@ impl HistoryStore {
         session_id: Option<HistorySessionId>,
         all_sessions: bool,
         limit: i64,
-        start_time: Option<chrono::DateTime<chrono::Utc>>,
+        start_time: Option<reedline::HistoryTimestamp>,
     ) -> Result<Vec<HistoryItem>>
     where
         F: FnMut(Option<HistoryItemId>) -> SearchQuery,

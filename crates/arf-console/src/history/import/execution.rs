@@ -1,8 +1,7 @@
 //! Deduplication planning and execution for history imports.
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
-use reedline::{HistoryItem, HistoryItemId};
+use reedline::{HistoryItem, HistoryItemId, HistoryTimestamp};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -167,12 +166,12 @@ impl DedupSet {
     fn duplicate_action(
         &self,
         command: &str,
-        timestamp: Option<&DateTime<Utc>>,
+        timestamp: Option<&HistoryTimestamp>,
         item: &HistoryItem<HistoryExtraInfo>,
     ) -> DuplicateAction {
         let row_indices = if let Some(ts) = timestamp {
             self.command_timestamps_by_row
-                .get(&(command.to_string(), ts.timestamp_millis()))
+                .get(&(command.to_string(), ts.to_millis()))
         } else {
             self.command_rows.get(command)
         };

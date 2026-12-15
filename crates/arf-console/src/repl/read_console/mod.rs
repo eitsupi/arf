@@ -171,13 +171,13 @@ fn read_input_loop(
             Ok(Signal::Success(line)) => {
                 handle_line(state, &history_handle, prompt_kind, is_shell_mode, line)
             }
-            Ok(Signal::CtrlC) if prompt_kind.is_other() && !is_shell_mode => {
+            Ok(Signal::CtrlC(_)) if prompt_kind.is_other() && !is_shell_mode => {
                 // Keep the familiar terminal echo, then let R handle this
                 // interrupt after the callback's Rust frames have returned.
                 let _ = handle_ctrl_c(state);
                 return ReadConsoleResult::Interrupt;
             }
-            Ok(Signal::CtrlC) => handle_ctrl_c(state),
+            Ok(Signal::CtrlC(_)) => handle_ctrl_c(state),
             Ok(Signal::CtrlD) => handle_ctrl_d(state),
             // IPC operation triggered a break signal.
             Ok(Signal::ExternalBreak(buffer)) => {
