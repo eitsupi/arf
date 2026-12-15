@@ -68,7 +68,7 @@ fn unified_source_round_trips_r_and_shell_rich_rows() {
         ExportColumns::Full,
         &[DbRow {
             command: "r rich",
-            timestamp_ms: Some(timestamp("2024-06-15T14:30:45Z").timestamp_millis()),
+            timestamp_ms: Some(timestamp("2024-06-15T14:30:45Z").to_millis()),
             session_id: Some(987654321),
             hostname: Some("export-host"),
             cwd: Some("/export/cwd"),
@@ -220,6 +220,33 @@ fn negative_duration_is_warned_and_dropped() {
     let mut fixture = ImportFixture::new();
     fixture.import(parsed.entries);
     assert_eq!(fixture.r_items()[0].duration, None);
+}
+
+#[test]
+fn stored_timestamps_are_imported_as_given() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("timestamps.db");
+    let db = rusqlite::Connection::open(&source).unwrap();
+    let stored = [-1, 0, i64::MAX];
+    let rows: Vec<DbRow> = stored
+        .iter()
+        .map(|&millis| DbRow {
+            command: "stored timestamp",
+            timestamp_ms: Some(millis),
+            ..DbRow::default()
+        })
+        .collect();
+    create_export_table(&db, "r", ExportColumns::Full, &rows);
+    drop(db);
+
+    let parsed = parse_unified_arf_history(&source, "r", "shell").unwrap();
+    let imported: Vec<_> = parsed
+        .entries
+        .iter()
+        .map(|entry| entry.item.start_timestamp.map(|time| time.to_millis()))
+        .collect();
+    assert_eq!(imported, stored.map(Some));
+    assert!(parsed.warnings.is_empty());
 }
 
 #[test]

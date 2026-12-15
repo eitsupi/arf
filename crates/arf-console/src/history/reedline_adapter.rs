@@ -64,7 +64,7 @@ impl ReedlineHistoryAdapter {
 impl History for ReedlineHistoryAdapter {
     fn save(&mut self, mut item: HistoryItem) -> Result<HistoryItem> {
         if item.start_timestamp.is_none() {
-            item.start_timestamp = Some(chrono::Utc::now());
+            item.start_timestamp = Some(reedline::HistoryTimestamp::now());
         }
         if item.cwd.is_none() {
             item.cwd = std::env::current_dir()

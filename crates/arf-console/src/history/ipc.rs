@@ -15,7 +15,7 @@ pub(crate) fn ipc_history_item(
     }
 
     let mut item = HistoryItem::from_command_line(code);
-    item.start_timestamp = Some(chrono::Utc::now());
+    item.start_timestamp = Some(reedline::HistoryTimestamp::now());
     item.hostname = Some(gethostname::gethostname().to_string_lossy().into_owned());
     item.cwd = std::env::current_dir()
         .ok()

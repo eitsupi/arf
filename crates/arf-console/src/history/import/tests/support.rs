@@ -1,5 +1,5 @@
 use super::super::*;
-use chrono::{DateTime, Utc};
+use reedline::HistoryTimestamp;
 use reedline::{HistoryItem, SearchDirection, SearchQuery, SqliteBackedHistory};
 use std::path::Path;
 use std::time::Duration;
@@ -22,14 +22,14 @@ pub(super) fn browse(command: &str) -> ImportEntry {
 }
 
 pub(super) trait EntryExt {
-    fn at(self, timestamp: DateTime<Utc>) -> Self;
+    fn at(self, timestamp: HistoryTimestamp) -> Self;
     fn with_metadata(self, json: &str) -> Self;
     fn with_hostname(self, hostname: &str) -> Self;
     fn with_standard_fields(self) -> Self;
 }
 
 impl EntryExt for ImportEntry {
-    fn at(mut self, timestamp: DateTime<Utc>) -> Self {
+    fn at(mut self, timestamp: HistoryTimestamp) -> Self {
         self.item.start_timestamp = Some(timestamp);
         self
     }
@@ -54,10 +54,12 @@ impl EntryExt for ImportEntry {
     }
 }
 
-pub(super) fn timestamp(value: &str) -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339(value)
-        .unwrap()
-        .with_timezone(&Utc)
+pub(super) fn timestamp(value: &str) -> HistoryTimestamp {
+    HistoryTimestamp::from_millis(
+        chrono::DateTime::parse_from_rfc3339(value)
+            .unwrap()
+            .timestamp_millis(),
+    )
 }
 
 pub(super) fn text_fixture(contents: &str) -> NamedTempFile {

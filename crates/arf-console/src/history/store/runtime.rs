@@ -65,7 +65,7 @@ impl HistoryRuntime {
         requested_path: Option<PathBuf>,
         history_kind: HistoryKind,
         session_id: Option<HistorySessionId>,
-        session_timestamp: Option<chrono::DateTime<chrono::Utc>>,
+        session_timestamp: Option<reedline::HistoryTimestamp>,
     ) -> Self {
         Self::initialize_with_factories(
             mode,
@@ -93,7 +93,7 @@ impl HistoryRuntime {
         filename: &str,
         history_kind: HistoryKind,
         session_id: Option<HistorySessionId>,
-        session_timestamp: Option<chrono::DateTime<chrono::Utc>>,
+        session_timestamp: Option<reedline::HistoryTimestamp>,
     ) -> Self {
         let target = match location.probe_failure() {
             Some(failure) => Err(HistoryFailureDetail::location_probe(failure)),
@@ -122,7 +122,7 @@ impl HistoryRuntime {
         requested_path: Option<PathBuf>,
         history_kind: HistoryKind,
         session_id: Option<HistorySessionId>,
-        session_timestamp: Option<chrono::DateTime<chrono::Utc>>,
+        session_timestamp: Option<reedline::HistoryTimestamp>,
         open: Open,
         in_memory: Memory,
     ) -> Self
@@ -131,11 +131,11 @@ impl HistoryRuntime {
             PathBuf,
             HistoryKind,
             Option<HistorySessionId>,
-            Option<chrono::DateTime<chrono::Utc>>,
+            Option<reedline::HistoryTimestamp>,
         ) -> Result<HistoryStore>,
         Memory: FnMut(
             Option<HistorySessionId>,
-            Option<chrono::DateTime<chrono::Utc>>,
+            Option<reedline::HistoryTimestamp>,
         ) -> Result<HistoryStore>,
     {
         Self::initialize_with_target(
@@ -156,7 +156,7 @@ impl HistoryRuntime {
         target: std::result::Result<Option<PathBuf>, HistoryFailureDetail>,
         history_kind: HistoryKind,
         session_id: Option<HistorySessionId>,
-        session_timestamp: Option<chrono::DateTime<chrono::Utc>>,
+        session_timestamp: Option<reedline::HistoryTimestamp>,
         mut open: Open,
         mut in_memory: Memory,
     ) -> Self
@@ -165,11 +165,11 @@ impl HistoryRuntime {
             PathBuf,
             HistoryKind,
             Option<HistorySessionId>,
-            Option<chrono::DateTime<chrono::Utc>>,
+            Option<reedline::HistoryTimestamp>,
         ) -> Result<HistoryStore>,
         Memory: FnMut(
             Option<HistorySessionId>,
-            Option<chrono::DateTime<chrono::Utc>>,
+            Option<reedline::HistoryTimestamp>,
         ) -> Result<HistoryStore>,
     {
         let make_handle = |store: HistoryStore| HistoryHandle {

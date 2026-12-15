@@ -155,3 +155,27 @@ fn test_unicode_insert_and_delete() {
     assert_eq!(state.cursor_pos, 1);
     assert_eq!(state.buffer_len, 1);
 }
+
+#[test]
+fn test_history_page_events_set_uncertain() {
+    let history_pages = [
+        ReedlineEvent::FirstHistory,
+        ReedlineEvent::LeaveHistory,
+        ReedlineEvent::PreviousHistory,
+        ReedlineEvent::NextHistory,
+        // reedline's PageUp and PageDown fall back to history without a menu.
+        ReedlineEvent::UntilFound(vec![
+            ReedlineEvent::MenuPagePrevious,
+            ReedlineEvent::FirstHistory,
+        ]),
+        ReedlineEvent::UntilFound(vec![
+            ReedlineEvent::MenuPageNext,
+            ReedlineEvent::LeaveHistory,
+        ]),
+    ];
+    for event in history_pages {
+        let mut state = EditorState::new();
+        state.update_from_event(&event);
+        assert!(state.uncertain, "{event:?}");
+    }
+}

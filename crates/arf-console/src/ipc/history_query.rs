@@ -80,7 +80,7 @@ pub(crate) fn query_history(params: &HistoryParams) -> Result<HistoryResult, His
         .into_iter()
         .map(|row| HistoryEntry {
             command: row.command_line,
-            timestamp: row.start_timestamp.map(|time| time.to_rfc3339()),
+            timestamp: row.start_timestamp.and_then(format_timestamp),
             cwd: row.cwd,
             exit_status: row.exit_status,
             session_id: row.session_id.map(i64::from),
@@ -91,4 +91,35 @@ pub(crate) fn query_history(params: &HistoryParams) -> Result<HistoryResult, His
         entries,
         session_id: session_id.map(i64::from),
     })
+}
+
+/// Format a stored start time as an RFC 3339 UTC datetime for the IPC reply.
+///
+/// A time outside the representable range is reported as missing.
+fn format_timestamp(time: reedline::HistoryTimestamp) -> Option<String> {
+    chrono::DateTime::from_timestamp_millis(time.to_millis()).map(|time| time.to_rfc3339())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_timestamp;
+    use reedline::HistoryTimestamp;
+
+    #[test]
+    fn timestamps_are_formatted_as_rfc3339_utc() {
+        let cases = [
+            (1_718_461_845_000, Some("2024-06-15T14:30:45+00:00")),
+            (1_718_461_845_120, Some("2024-06-15T14:30:45.120+00:00")),
+            (0, Some("1970-01-01T00:00:00+00:00")),
+            (-1, Some("1969-12-31T23:59:59.999+00:00")),
+            (i64::MAX, None),
+        ];
+        for (millis, expected) in cases {
+            assert_eq!(
+                format_timestamp(HistoryTimestamp::from_millis(millis)).as_deref(),
+                expected,
+                "{millis}"
+            );
+        }
+    }
 }

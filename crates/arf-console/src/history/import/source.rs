@@ -1,8 +1,8 @@
 //! Parsing and reading history from external sources.
 
 use anyhow::{Context, Result, bail};
-use chrono::{DateTime, NaiveDateTime, Utc};
-use reedline::{HistoryItem, HistoryItemId, HistorySessionId};
+use chrono::NaiveDateTime;
+use reedline::{HistoryItem, HistoryItemId, HistorySessionId, HistoryTimestamp};
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -43,7 +43,7 @@ pub fn parse_radian_history(path: &Path) -> Result<ParsedImport> {
     let reader = BufReader::new(file);
 
     let mut entries = Vec::new();
-    let mut current_timestamp: Option<DateTime<Utc>> = None;
+    let mut current_timestamp: Option<HistoryTimestamp> = None;
     let mut current_mode: Option<String> = None;
     let mut current_lines: Vec<String> = Vec::new();
 
@@ -70,7 +70,7 @@ pub fn parse_radian_history(path: &Path) -> Result<ParsedImport> {
             let time_str = time_str.trim_end_matches(" UTC");
             current_timestamp = NaiveDateTime::parse_from_str(time_str, "%Y-%m-%d %H:%M:%S")
                 .ok()
-                .map(|naive| naive.and_utc());
+                .map(|naive| HistoryTimestamp::from_millis(naive.and_utc().timestamp_millis()));
         } else if line.starts_with("# mode: ") {
             current_mode = Some(line.trim_start_matches("# mode: ").trim().to_string());
         } else if let Some(content) = line.strip_prefix('+') {
@@ -303,8 +303,6 @@ fn read_history_table(
     table_name: &str,
     mode: ImportMode,
 ) -> Result<ParsedImport> {
-    use chrono::TimeZone;
-
     // Use format! for table name since it can't be parameterized in SQL.
     // Table names are validated by validate_table_name() before reaching here.
     let columns = HistoryTableColumns::read(db, table_name)?;
@@ -364,7 +362,7 @@ fn read_history_table(
             exit_status,
             raw_metadata,
         ) = row.context("Failed to read history row")?;
-        let timestamp = ts_millis.and_then(|ms| Utc.timestamp_millis_opt(ms).single());
+        let timestamp = ts_millis.map(HistoryTimestamp::from_millis);
         let session_id = raw_session_id
             .map(|id| serde_json::from_str::<HistorySessionId>(&id.to_string()))
             .transpose()

@@ -163,7 +163,7 @@ impl Repl {
                     // Not a meta command - show R not initialized message
                     println!("{}", format!("[R not initialized] {}", line).dark_grey());
                 }
-                Ok(Signal::CtrlC) => {
+                Ok(Signal::CtrlC(_)) => {
                     // Clear any visible completion menu before printing ^C
                     let _ = io::stdout().execute(terminal::Clear(ClearType::FromCursorDown));
                     println!("^C");

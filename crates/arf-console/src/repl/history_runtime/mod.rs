@@ -35,7 +35,7 @@ impl Repl {
             "r.db",
             HistoryKind::R,
             self.session_id,
-            Some(chrono::Utc::now()),
+            Some(reedline::HistoryTimestamp::now()),
         );
         let shell_runtime = HistoryRuntime::initialize_for_location(
             &self.config.history.mode,
@@ -43,7 +43,7 @@ impl Repl {
             "shell.db",
             HistoryKind::Shell,
             self.session_id,
-            Some(chrono::Utc::now()),
+            Some(reedline::HistoryTimestamp::now()),
         );
         (r_runtime, shell_runtime)
     }

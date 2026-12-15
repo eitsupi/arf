@@ -79,7 +79,7 @@ impl HistoryStore {
                 rusqlite::named_params! {
                     ":id": id.0,
                     ":command_line": source.command_line,
-                    ":start_timestamp": source.start_timestamp.map(|value| value.timestamp_millis()),
+                    ":start_timestamp": source.start_timestamp.map(|value| value.to_millis()),
                     ":session_id": source.session_id.map(i64::from),
                     ":hostname": source.hostname,
                     ":cwd": source.cwd,

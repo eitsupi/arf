@@ -3,7 +3,8 @@
 use super::store::HistoryStore;
 use chrono::{DateTime, NaiveDate, Utc};
 use reedline::{
-    CommandLineSearch, HistoryItem, Result, SearchDirection, SearchFilter, SearchQuery,
+    CommandLineSearch, HistoryItem, HistoryTimestamp, Result, SearchDirection, SearchFilter,
+    SearchQuery,
 };
 
 /// Error returned when a `since` bound is neither an RFC 3339 datetime nor a
@@ -13,7 +14,7 @@ pub(crate) struct InvalidSince;
 
 /// Parse a `since` bound given as an RFC 3339 datetime or a `YYYY-MM-DD` date
 /// (interpreted as midnight UTC), truncated to millisecond precision.
-pub(crate) fn parse_since(since: &str) -> std::result::Result<DateTime<Utc>, InvalidSince> {
+pub(crate) fn parse_since(since: &str) -> std::result::Result<HistoryTimestamp, InvalidSince> {
     let parsed = DateTime::parse_from_rfc3339(since)
         .map(|dt| dt.with_timezone(&Utc))
         .or_else(|_| {
@@ -21,7 +22,7 @@ pub(crate) fn parse_since(since: &str) -> std::result::Result<DateTime<Utc>, Inv
                 .map(|d| d.and_hms_opt(0, 0, 0).unwrap().and_utc())
         })
         .map_err(|_| InvalidSince)?;
-    DateTime::from_timestamp_millis(parsed.timestamp_millis()).ok_or(InvalidSince)
+    Ok(HistoryTimestamp::from_millis(parsed.timestamp_millis()))
 }
 
 /// Filters for [`HistoryStore::query`].
@@ -35,7 +36,7 @@ pub(crate) struct HistoryQuery {
     /// Only rows whose command line contains this substring.
     pub grep: Option<String>,
     /// Only rows started at or after this time.
-    pub since: Option<DateTime<Utc>>,
+    pub since: Option<HistoryTimestamp>,
 }
 
 impl HistoryStore {
