@@ -64,6 +64,31 @@ pub(crate) fn apply_config_environment(
     }
 }
 
+/// The history directory slot of the command that uses one.
+fn history_dir_slot(cli: &mut Cli) -> Option<&mut Option<PathBuf>> {
+    match &mut cli.command {
+        None | Some(Commands::History(_)) => Some(&mut cli.history.history_dir),
+        Some(Commands::Headless(args)) => Some(&mut args.history.history_dir),
+        Some(
+            Commands::Completions(_) | Commands::Config(_) | Commands::Ipc(_) | Commands::R(_),
+        ) => None,
+    }
+}
+
+/// Fill the history directory from `ARF_HISTORY_DIR` when the command line
+/// gave none.
+///
+/// The value is taken as an `OsString`, so a path that is not valid Unicode
+/// is kept on every platform. Only commands that use a history directory read
+/// the variable, so an unusable value cannot break other commands.
+pub(crate) fn apply_history_dir_environment(cli: &mut Cli, environment: Option<OsString>) {
+    if let Some(slot) = history_dir_slot(cli)
+        && slot.is_none()
+    {
+        *slot = environment.map(PathBuf::from);
+    }
+}
+
 /// The history directory of the command that uses one.
 pub(crate) fn effective_history_dir(cli: &Cli) -> Option<&Path> {
     match &cli.command {
@@ -246,6 +271,53 @@ mod tests {
             ConfigFileSource::Default
         );
         assert_eq!(cli.r_source.config, None);
+    }
+
+    #[test]
+    fn history_dir_environment_is_applied_only_without_a_command_line_path() {
+        let mut cli = parse(&["arf"]);
+        apply_history_dir_environment(&mut cli, Some("/env/history".into()));
+        assert_eq!(effective_history_dir(&cli), Some(Path::new("/env/history")));
+
+        let mut cli = parse(&["arf", "headless"]);
+        apply_history_dir_environment(&mut cli, Some("/env/history".into()));
+        assert_eq!(effective_history_dir(&cli), Some(Path::new("/env/history")));
+
+        let mut cli = parse(&["arf", "headless", "--history-dir", "/cli/history"]);
+        apply_history_dir_environment(&mut cli, Some("/env/history".into()));
+        assert_eq!(effective_history_dir(&cli), Some(Path::new("/cli/history")));
+
+        let mut cli = parse(&["arf", "history", "schema"]);
+        apply_history_dir_environment(&mut cli, None);
+        assert_eq!(effective_history_dir(&cli), None);
+
+        let mut cli = parse(&["arf", "completions", "fish"]);
+        apply_history_dir_environment(&mut cli, Some("".into()));
+        assert_eq!(cli.history.history_dir, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn history_dir_environment_preserves_non_utf8_path() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let path = OsString::from_vec(b"/tmp/history-\xff".to_vec());
+        let mut cli = parse(&["arf", "history", "schema"]);
+        apply_history_dir_environment(&mut cli, Some(path.clone()));
+        assert_eq!(effective_history_dir(&cli), Some(Path::new(&path)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn history_dir_environment_preserves_unpaired_surrogate() {
+        use std::os::windows::ffi::OsStringExt;
+
+        // Unlike a command-line value, an environment value reaches arf as an
+        // `OsString`, so a path with an unpaired surrogate is kept.
+        let path = OsString::from_wide(&[b'C' as u16, b':' as u16, 0xD800]);
+        let mut cli = parse(&["arf", "history", "schema"]);
+        apply_history_dir_environment(&mut cli, Some(path.clone()));
+        assert_eq!(effective_history_dir(&cli), Some(Path::new(&path)));
     }
 
     #[test]

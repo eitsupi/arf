@@ -22,6 +22,11 @@ even over an empty value. `completions` and IPC clients ignore `ARF_CONFIG`,
 and `config init` always writes to the platform default location.
 `:info` shows the selected configuration path and source.
 
+Paths from environment variables such as `ARF_CONFIG`, `ARF_R_HOME` and
+`ARF_HISTORY_DIR` are used as given. On Windows, command-line paths must be
+valid Unicode, so one containing an unpaired surrogate is rejected. Set it
+through the matching environment variable instead.
+
 For example, the main command accepts a custom config file with `--config`:
 
 ```bash

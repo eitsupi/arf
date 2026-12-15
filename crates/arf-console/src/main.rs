@@ -38,8 +38,8 @@ use app::config_load::{
 };
 use app::headless::run_headless;
 use app::option_scope::{
-    apply_config_environment, effective_config_path, effective_history_dir,
-    normalize_r_source_args, validate_top_level_scope,
+    apply_config_environment, apply_history_dir_environment, effective_config_path,
+    effective_history_dir, normalize_r_source_args, validate_top_level_scope,
 };
 #[cfg(windows)]
 use app::r_profiles::source_r_profiles;
@@ -95,6 +95,7 @@ fn run() -> Result<()> {
         cli::exit_usage_error(error, &path);
     }
     let config_file_source = apply_config_environment(&mut cli, std::env::var_os("ARF_CONFIG"));
+    apply_history_dir_environment(&mut cli, std::env::var_os("ARF_HISTORY_DIR"));
     let explicit_r_source = match &mut cli.command {
         None => normalize_r_source_args(&mut cli.r_source),
         Some(Commands::Headless(args)) => normalize_r_source_args(&mut args.r_source),

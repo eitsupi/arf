@@ -138,8 +138,9 @@ Flags:
                                   interactive console also stores shell history
                                   at `{dir}/shell.db`.
 
+                                  Env: ARF_HISTORY_DIR
+
                                   Config: history.mode = { dir = "..." }
-                                  [env: ARF_HISTORY_DIR]
       --no-history                Keep history only in memory for this session
                                   (no history loaded or saved)
 

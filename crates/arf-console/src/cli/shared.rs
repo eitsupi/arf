@@ -129,11 +129,15 @@ pub struct HistoryOptions {
     /// R history is stored at `{dir}/r.db`. The interactive console also
     /// stores shell history at `{dir}/shell.db`.
     ///
+    /// Env: ARF_HISTORY_DIR
+    ///
     /// Config: history.mode = { dir = "..." }
+    // ARF_HISTORY_DIR is applied after parsing rather than through `env`:
+    // usage-rs reads `env` values as UTF-8 text and skips any other value,
+    // which would silently fall back to the default directory.
     #[usage(
         long = "history-dir",
         value_hint = usage_rs::ValueHint::DirPath,
-        env = "ARF_HISTORY_DIR",
         hide_short_help
     )]
     pub history_dir: Option<PathBuf>,

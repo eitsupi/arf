@@ -520,10 +520,30 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn test_r_home_parser_preserves_non_unicode_command_line_path() {
+    fn test_r_home_parser_rejects_unpaired_surrogate_in_command_line_path() {
+        use std::os::windows::ffi::OsStringExt;
+
+        // usage-rs reads Windows arguments through UTF-8 so that it needs no
+        // `unsafe`, and reports an argument with an unpaired surrogate instead
+        // of accepting it. Such a path can still be given through
+        // ARF_CONFIG, ARF_R_HOME or ARF_HISTORY_DIR, which arf reads as
+        // `OsString`s after parsing.
+        let path = std::ffi::OsString::from_wide(&[b'C' as u16, b':' as u16, 0xD800]);
+        let error = Cli::try_parse_from(&[OsStr::new("arf"), OsStr::new("--r-home"), &path])
+            .expect_err("an unpaired surrogate cannot be read as UTF-8");
+        assert!(
+            matches!(&error, usage_rs::Error::InvalidValue(invalid) if invalid.name.contains("r-home")),
+            "expected an invalid --r-home value: {error:?}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_r_home_parser_preserves_surrogate_pair_in_command_line_path() {
         use std::os::windows::ffi::{OsStrExt, OsStringExt};
 
-        let path = std::ffi::OsString::from_wide(&[b'C' as u16, b':' as u16, 0xD800]);
+        // U+1F600, outside the Basic Multilingual Plane, as a surrogate pair.
+        let path = std::ffi::OsString::from_wide(&[b'C' as u16, b':' as u16, 0xD83D, 0xDE00]);
         let cli = Cli::try_parse_from(&[OsStr::new("arf"), OsStr::new("--r-home"), &path]).unwrap();
         assert_eq!(
             cli.r_source
@@ -680,19 +700,5 @@ mod tests {
                 "{argv:?} with ARF_R_HOME={env_home:?} ARF_R_VERSION={env_version:?}"
             );
         }
-    }
-
-    #[test]
-    fn test_headless_history_dir_reads_environment_value() {
-        let mut guard = crate::test_utils::lock_env();
-        guard.set("ARF_HISTORY_DIR", "/env/history");
-        let cli = parse(&["arf", "headless"]).unwrap();
-        let Some(Commands::Headless(args)) = cli.command else {
-            panic!("expected headless command");
-        };
-        assert_eq!(
-            args.history.history_dir,
-            Some(PathBuf::from("/env/history"))
-        );
     }
 }

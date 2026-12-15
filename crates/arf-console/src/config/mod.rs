@@ -225,8 +225,8 @@ pub(crate) fn resolved_history_location(mode: &HistoryMode) -> ResolvedHistoryLo
 
 /// Apply command-line history overrides to a configured mode.
 ///
-/// Clap supplies `ARF_HISTORY_DIR` through `cli_history_dir`, so the CLI value
-/// (whether entered as a flag or environment variable) precedes config.
+/// `cli_history_dir` already holds `ARF_HISTORY_DIR` when `--history-dir` was
+/// not given, so either one precedes config.
 pub(crate) fn history_mode_with_overrides(
     configured: &HistoryMode,
     cli_history_dir: Option<&Path>,

@@ -94,11 +94,13 @@ flagset r-compat-args {
     }
 }
 flagset history-options {
-    flag --history-dir help="Custom history directory (overrides the default location)" hide_short_help=#true env=ARF_HISTORY_DIR {
+    flag --history-dir help="Custom history directory (overrides the default location)" hide_short_help=#true {
         long_help #"""
 Custom history directory (overrides the default location)
 
 R history is stored at `{dir}/r.db`. The interactive console also stores shell history at `{dir}/shell.db`.
+
+Env: ARF_HISTORY_DIR
 
 Config: history.mode = { dir = "..." }
 """#

@@ -6,6 +6,7 @@
 
 - Shell completion scripts from `arf completions <shell>` now get candidates from the installed arf, such as the R versions rig has installed for `--with-r-version`. Regenerate scripts created by earlier versions.
 - `arf --help` and subcommand help pages now use a new layout.
+- On Windows, command-line paths containing an unpaired surrogate are now rejected. Use the matching environment variable (`ARF_CONFIG`, `ARF_R_HOME` or `ARF_HISTORY_DIR`) instead.
 
 ### Fixed
 

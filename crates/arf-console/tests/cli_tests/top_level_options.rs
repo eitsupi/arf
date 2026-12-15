@@ -403,3 +403,42 @@ fn test_vanilla_without_subcommand_still_works() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+// Unix only: elsewhere an environment value is always valid Unicode or, on
+// Windows, the default locations are Known Folders this test cannot redirect.
+#[cfg(unix)]
+#[test]
+fn test_non_utf8_history_dir_environment_reaches_history_migrate() {
+    use std::os::unix::ffi::OsStringExt;
+    use tempfile::TempDir;
+
+    let data_home = TempDir::new().expect("Failed to create data directory");
+    let state_home = TempDir::new().expect("Failed to create state directory");
+    let explicit = TempDir::new().expect("Failed to create explicit history directory");
+    let mut explicit_dir = explicit.path().as_os_str().to_owned().into_vec();
+    explicit_dir.extend_from_slice(b"/history-\xff");
+    let explicit_dir = std::path::PathBuf::from(std::ffi::OsString::from_vec(explicit_dir));
+
+    let output = sanitized_arf_command()
+        .env("XDG_DATA_HOME", data_home.path())
+        .env("XDG_STATE_HOME", state_home.path())
+        .env("ARF_HISTORY_DIR", &explicit_dir)
+        .args(["history", "migrate"])
+        .output()
+        .expect("Failed to run arf history migrate");
+
+    assert!(
+        output.status.success(),
+        "history migrate should accept a non-UTF-8 ARF_HISTORY_DIR: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("only migrates between the default locations"),
+        "the environment directory should reach history migrate, not be dropped: {stdout}"
+    );
+    assert!(
+        !explicit_dir.exists(),
+        "explicit directory must not be created"
+    );
+}
