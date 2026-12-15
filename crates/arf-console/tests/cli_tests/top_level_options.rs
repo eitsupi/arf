@@ -109,6 +109,40 @@ fn test_top_level_options_are_rejected_before_subcommands_that_ignore_them() {
             ],
             forbidden: &[],
         },
+        ScopeRejection {
+            case: "--silent alias before headless",
+            env: &[],
+            args: &["--silent", "headless"],
+            expected: &["before the 'headless' subcommand", "arf headless --quiet"],
+            forbidden: &[],
+        },
+        ScopeRejection {
+            case: "--history-dir before headless",
+            env: &[],
+            args: &["--history-dir", "/tmp/history", "headless"],
+            expected: &[
+                "before the 'headless' subcommand",
+                "arf headless --history-dir",
+            ],
+            forbidden: &[],
+        },
+        ScopeRejection {
+            case: "--config before ipc list",
+            env: &[],
+            args: &["--config", "/tmp/config.toml", "ipc", "list"],
+            expected: &["--config", "not used by the 'ipc list' subcommand"],
+            forbidden: &[],
+        },
+        ScopeRejection {
+            case: "--no-history before history migrate",
+            env: &[],
+            args: &["--no-history", "history", "migrate"],
+            expected: &[
+                "--no-history",
+                "not used by the 'history migrate' subcommand",
+            ],
+            forbidden: &[],
+        },
     ];
 
     for rejection in cases {
@@ -312,6 +346,50 @@ fn test_history_migrate_is_a_noop_without_legacy_history() {
             "no-op migration must not create files in the default directories"
         );
     }
+}
+
+// Not on Windows: its default locations are Known Folders that environment
+// variables cannot redirect, so this would migrate the real user profile.
+#[cfg(not(windows))]
+#[test]
+fn test_top_level_config_is_consumed_by_history_migrate() {
+    use tempfile::TempDir;
+
+    let data_home = TempDir::new().expect("Failed to create data directory");
+    let state_home = TempDir::new().expect("Failed to create state directory");
+    let explicit = TempDir::new().expect("Failed to create explicit history directory");
+    let explicit_dir = explicit.path().join("not-created");
+    let mut config = NamedTempFile::new().expect("Failed to create config file");
+    writeln!(
+        config.as_file_mut(),
+        "[history]\nmode = {{ dir = {:?} }}",
+        explicit_dir.display().to_string()
+    )
+    .expect("Failed to write config file");
+
+    let output = sanitized_arf_command()
+        .env("XDG_DATA_HOME", data_home.path())
+        .env("XDG_STATE_HOME", state_home.path())
+        .arg("--config")
+        .arg(config.path())
+        .args(["history", "migrate"])
+        .output()
+        .expect("Failed to run arf history migrate");
+
+    assert!(
+        output.status.success(),
+        "history migrate should accept --config: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("only migrates between the default locations"),
+        "the configured directory should reach history migrate: {stdout}"
+    );
+    assert!(
+        !explicit_dir.exists(),
+        "explicit directory must not be created"
+    );
 }
 
 #[test]

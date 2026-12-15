@@ -7,6 +7,7 @@ mod common;
 
 use common::sanitized_arf_command;
 
+mod argument_compat;
 mod cli_surface;
 mod config_check;
 mod config_warnings;
