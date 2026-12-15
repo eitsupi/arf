@@ -15,6 +15,9 @@ shell_semicolon_shortcut = true
 "abbr_sp" = "echo SPACE_EXPANDED"
 "#;
 
+/// The escape sequence a terminal sends for PageUp.
+const PAGE_UP: &str = "\x1b[5~";
+
 fn shell_prompt(line: &str) -> bool {
     let line = line.trim_end();
     // The prompt format is shared across platforms.  Only the shell name
@@ -244,6 +247,27 @@ fn shell_abbreviation_expands_on_space() -> Result<()> {
                     && shell_prompt(line)
             })?;
             leave_shell(terminal)?;
+            terminal.quit()
+        },
+    )
+}
+
+#[test]
+fn semicolon_after_history_page_in_same_batch_stays_literal() -> Result<()> {
+    run_case_with(
+        Terminal::builder("semicolon-after-history-page").config(SHELL_CONFIG),
+        |terminal| {
+            terminal.wait_for_first_prompt()?;
+            terminal.submit(r#"(page_hist <- 41)"#, r#"[1] 41"#, PROMPT)?;
+            // PageUp loads the oldest entry. Sent together with `;`, both keys
+            // are parsed in one input batch, before the editor repaints.
+            terminal.write(&format!("{PAGE_UP};"))?;
+            terminal.wait_for("semicolon appended to the history entry", |_, line| {
+                line.trim_end() == r#"ARF> (page_hist <- 41);"#
+            })?;
+            terminal.write(r#" page_hist + 1"#)?;
+            terminal.key("Enter")?;
+            terminal.wait_for_prompt(Some(r#"[1] 42"#), PROMPT)?;
             terminal.quit()
         },
     )

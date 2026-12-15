@@ -101,6 +101,14 @@ impl EditorState {
                 // gets completed and the buffer changes from "pr" to
                 // `print("hello")`. Without marking uncertain,
                 // the shadow state would incorrectly think cursor just moved right.
+                //
+                // A history event replaces the buffer whenever the events
+                // before it are inapplicable, as PageUp's `FirstHistory` does
+                // with no menu open.
+                if events.iter().any(replaces_buffer_from_history) {
+                    self.uncertain = true;
+                    return;
+                }
                 for e in events {
                     if matches!(
                         e,
@@ -161,7 +169,7 @@ impl EditorState {
             ReedlineEvent::Right if self.cursor_pos < self.buffer_len => {
                 self.cursor_pos += 1;
             }
-            ReedlineEvent::Up | ReedlineEvent::Down => {
+            event if replaces_buffer_from_history(event) => {
                 // History navigation - we can't know the new buffer state.
                 // Mark as uncertain since the buffer content will change.
                 self.uncertain = true;
@@ -268,6 +276,19 @@ impl EditorState {
             }
         }
     }
+}
+
+/// Whether `event` may replace the buffer with a history entry or the draft.
+fn replaces_buffer_from_history(event: &ReedlineEvent) -> bool {
+    matches!(
+        event,
+        ReedlineEvent::Up
+            | ReedlineEvent::Down
+            | ReedlineEvent::PreviousHistory
+            | ReedlineEvent::NextHistory
+            | ReedlineEvent::FirstHistory
+            | ReedlineEvent::LeaveHistory
+    )
 }
 
 /// A shared reference to editor state.

@@ -428,3 +428,51 @@ fn unicode_output_preserves_wide_and_combining_characters() -> Result<()> {
         terminal.submit(r"cat(intToUtf8(c(101, 769)), '\n')", "e\u{301}", PROMPT)
     })
 }
+
+/// Lines typed with Enter while R is busy stay queued in the cooked terminal
+/// and reach the editor in one input batch once R returns. Each must run in
+/// order. The release file keeps R busy until every line has been typed.
+#[test]
+fn lines_typed_ahead_during_evaluation_all_run_in_order() -> Result<()> {
+    let release_dir = tempfile::tempdir()?;
+    let release_path = release_dir.path().join("release");
+    run_case_with(
+        Terminal::builder("typeahead-lines")
+            .args(["--no-auto-match"])
+            .env(
+                "ARF_TUI_RELEASE_FILE",
+                release_path.to_string_lossy().into_owned(),
+            ),
+        |terminal| {
+            terminal.wait_for_first_prompt()?;
+            terminal.enter(
+                r#"cat('BUSY_MARKER\n'); while (!file.exists(Sys.getenv('ARF_TUI_RELEASE_FILE'))) Sys.sleep(0.01)"#,
+            )?;
+            terminal.wait_for("evaluation is busy", |state, _| {
+                state
+                    .text
+                    .lines()
+                    .any(|line| line.trim_end() == "BUSY_MARKER")
+            })?;
+            for line in [
+                r#"cat('AHEAD_1\n')"#,
+                r#"cat('AHEAD_2\n')"#,
+                r#"cat('AHEAD_3\n')"#,
+            ] {
+                terminal.write(line)?;
+                terminal.key("Enter")?;
+            }
+            std::fs::write(&release_path, "release")?;
+            terminal.wait_for("every typed-ahead line ran in order", |state, line| {
+                let outputs: Vec<_> = state
+                    .text
+                    .lines()
+                    .map(str::trim_end)
+                    .filter(|line| line.starts_with("AHEAD_"))
+                    .collect();
+                outputs == ["AHEAD_1", "AHEAD_2", "AHEAD_3"] && line.trim_end() == PROMPT
+            })?;
+            terminal.quit()
+        },
+    )
+}
