@@ -270,11 +270,12 @@ impl OpenDelimiter {
 ///
 /// `closers` must close the innermost delimiters open at the cursor, in order.
 /// The candidate is read as R source continuing `line[..cursor]`, so brackets
-/// and quotes inside its strings and comments close nothing. Returns `None`
-/// whenever that reading is uncertain: at the cursor inside a comment or a raw
-/// string, when a closer does not match its delimiter, when the candidate
-/// closes a bracket with the wrong character, or when it leaves a delimiter
-/// open.
+/// and quotes inside its strings, comments and special operators such as
+/// `%in%` close nothing. Returns `None` whenever that reading is uncertain: at
+/// the cursor inside a comment, a raw string or a special operator, when a
+/// closer does not match its delimiter, when the candidate closes a bracket
+/// with the wrong character or leaves a special operator unterminated, or when
+/// it leaves a delimiter open.
 pub(super) fn hint_closer_offsets(
     line: &str,
     cursor: usize,
@@ -352,6 +353,17 @@ pub(super) fn hint_closer_offsets(
                     index += consumed;
                     continue;
                 }
+                if ch == '%' {
+                    // A special operator such as `%in%` or `%)%` ends at the
+                    // next `%` on its line; what it contains closes nothing.
+                    let rest = &source[index + 1..];
+                    let length = rest.find(['%', '\n'])?;
+                    if !rest[length..].starts_with('%') {
+                        return None;
+                    }
+                    index += 1 + length + 1;
+                    continue;
+                }
                 match ch {
                     '#' => in_comment = true,
                     '\'' | '"' | '`' => stack.push(OpenDelimiter::Quote(ch)),
@@ -369,11 +381,14 @@ pub(super) fn hint_closer_offsets(
 
         if closed {
             stack.pop();
-            if let Some((start, end)) = tracked
-                && stack.len() < end
+            if let Some((start, end)) = tracked.as_mut()
+                && stack.len() < *end
             {
+                // Only a closer for a delimiter open at the cursor counts;
+                // later ones close what the hint opened itself.
+                *end = stack.len();
                 offsets.push(index - cursor);
-                if stack.len() == start {
+                if stack.len() == *start {
                     return Some(offsets);
                 }
             }
@@ -583,6 +598,35 @@ mod tests {
         assert_eq!(closer_offsets("`my var|`", "`"), Some(vec![0]));
         assert_eq!(closer_offsets("`my var|`", "s`"), Some(vec![1]));
         assert_eq!(closer_offsets("f('it|')", r#"s"', 2)"#), Some(vec![2, 6]));
+    }
+
+    #[test]
+    fn hint_records_only_the_closers_after_the_cursor() {
+        // The bracket opened by `h(` closes before the outer closer.
+        assert_eq!(
+            closer_offsets(r#"f(g(|))"#, r#"1), h(2))"#),
+            Some(vec![1, 8])
+        );
+        assert_eq!(
+            closer_offsets(r#"f(g(|))"#, r#"1), h(i(2), 3))"#),
+            Some(vec![1, 14])
+        );
+    }
+
+    #[test]
+    fn hint_closers_in_special_operators_close_nothing() {
+        assert_eq!(closer_offsets(r#"f(|)"#, r#"x %)% y)"#), Some(vec![7]));
+        assert_eq!(closer_offsets(r#"f(|)"#, r#"5 %% 2)"#), Some(vec![6]));
+        assert_eq!(closer_offsets(r#"f(x %in|)"#, r#"% y)"#), None);
+        assert_eq!(closer_offsets(r#"f(|)"#, r#"x %) y"#), None);
+        assert_eq!(
+            closer_offsets(
+                r#"f(|)"#,
+                r#"x %)
+)"#
+            ),
+            None
+        );
     }
 
     #[test]

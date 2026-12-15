@@ -260,7 +260,7 @@ The `"cwd"` mode filters suggestions to show only history entries that were reco
 
 ### Auto-Matched Brackets
 
-In R mode, suggestions also appear when the cursor is just before brackets or quotes inserted by `auto_match`, as inside `f()`. Accepting one takes its closers from the history entry instead of adding them a second time. Brackets and quotes inside strings and comments of the entry are ignored. If arf cannot tell how the entry closes them, no suggestion is shown there.
+In R mode, suggestions also appear when the cursor is just before brackets or quotes inserted by `auto_match`, as inside `f()`. Accepting one takes its closers from the history entry instead of adding them a second time. Brackets and quotes inside strings, comments and `%...%` operators of the entry are ignored. If arf cannot tell how the entry closes them, no suggestion is shown there.
 
 ## Shell Mode Completion
 
