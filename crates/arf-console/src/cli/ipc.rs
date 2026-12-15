@@ -1,12 +1,11 @@
-use clap::{Args, Subcommand};
-
-#[derive(Args, Debug)]
+#[derive(usage_rs::Args, Debug)]
+#[usage(args_override_self = false)]
 pub(crate) struct IpcArgs {
-    #[command(subcommand)]
+    #[usage(subcommand)]
     pub(crate) action: IpcAction,
 }
 
-#[derive(Subcommand, Debug)]
+#[derive(usage_rs::Subcommands, Debug)]
 pub(crate) enum IpcAction {
     /// List active arf sessions as JSON
     ///
@@ -14,7 +13,7 @@ pub(crate) enum IpcAction {
     /// pid, r_version, r_home, socket_path, cwd, started_at, session_type,
     /// log_file, and history_session_id.
     /// Returns `{"sessions": []}` when no sessions are running (exit 0).
-    #[command(after_long_help = "\
+    #[usage(after_long_help = "\
 Examples:
   List all sessions:
     $ arf ipc list
@@ -27,7 +26,7 @@ Examples:
     /// Sends attach automatically, then relays newline-delimited JSON-RPC.
     /// Ends on stdin EOF, server disconnect, output failure, or SIGINT/SIGTERM.
     /// To watch events only, run from a terminal and keep stdin open.
-    #[command(after_long_help = r#"Examples:
+    #[usage(after_long_help = r#"Examples:
   Watch execution completion events from a terminal (Ctrl+C exits the bridge):
     $ arf ipc attach --subscribe arf.execution_completed
 
@@ -37,14 +36,7 @@ Examples:
 Keep stdin open while waiting for responses or events. Closing stdin ends the
 bridge immediately; outstanding responses may be lost. The R session keeps
 running when the bridge exits."#)]
-    Attach {
-        /// PID of the target arf session (optional if only one session is running)
-        #[arg(long)]
-        pid: Option<u32>,
-        /// Initial event subscription pattern (repeat for multiple patterns)
-        #[arg(long)]
-        subscribe: Vec<String>,
-    },
+    Attach(IpcAttachArgs),
     /// Evaluate R code and return captured output as JSON
     ///
     /// Returns a JSON object with stdout, stderr, value, and error fields.
@@ -52,7 +44,7 @@ running when the bridge exits."#)]
     /// mode (the default), the printed result appears in value rather than
     /// stdout. R evaluation errors are included in the error field with
     /// exit code 0 — they are a normal response, not an IPC failure.
-    #[command(after_long_help = "\
+    #[usage(after_long_help = "\
 Examples:
   Silent evaluation only runs allowlisted calls, so start the server with the
   ones these examples use:
@@ -80,25 +72,9 @@ Examples:
 
   Extract the value with jq:
     $ arf ipc eval '1 + 1' | jq -r '.value'")]
-    Eval {
-        /// Request a cooperative interrupt after this many milliseconds of execution
-        #[arg(long, value_parser = clap::value_parser!(u64).range(1..=300000))]
-        execution_timeout: Option<u64>,
-        /// R code to evaluate (reads from stdin if omitted)
-        code: Option<String>,
-        /// PID of the target arf session (optional if only one session is running)
-        #[arg(long)]
-        pid: Option<u32>,
-        /// Also show output in the session (REPL or headless stdout)
-        #[arg(long)]
-        visible: bool,
-        /// Timeout in milliseconds for waiting for the response (default: 300000 = 5 minutes).
-        /// This does NOT cancel the R evaluation — long-running code keeps R busy after timeout.
-        #[arg(long)]
-        timeout: Option<u64>,
-    },
+    Eval(IpcEvalArgs),
     /// Call an exposed R handler with JSON arguments
-    #[command(after_long_help = r#"Examples:
+    #[usage(after_long_help = r#"Examples:
   Call a handler with a JSON object:
     $ arf ipc call workspace/list --args '{"path":"."}'
 
@@ -107,29 +83,14 @@ Examples:
 
   Target a specific session:
     $ arf ipc call workspace/list --pid 12345"#)]
-    Call {
-        /// Name of the exposed handler
-        handler: String,
-        /// JSON arguments (defaults to null)
-        #[arg(long, default_value = "null")]
-        args: String,
-        /// Maximum time in milliseconds to wait for the handler to start
-        #[arg(long, value_parser = clap::value_parser!(u64).range(1..=300000), alias = "queue-timeout-ms")]
-        queue_timeout: Option<u64>,
-        /// Maximum handler execution time in milliseconds
-        #[arg(long, value_parser = clap::value_parser!(u64).range(1..=300000), alias = "execution-timeout-ms")]
-        execution_timeout: Option<u64>,
-        /// PID of the target arf session (optional if only one session is running)
-        #[arg(long)]
-        pid: Option<u32>,
-    },
+    Call(IpcCallArgs),
     /// Send code as user input to a running session
     ///
     /// Unlike `eval`, the code is executed as if the user typed it at the
     /// prompt. Output goes to the session's output streams (the REPL
     /// terminal or headless stdout/log file) and is not captured in the
     /// IPC response. Returns JSON `{"accepted": true}` on success.
-    #[command(after_long_help = "\
+    #[usage(after_long_help = "\
 Examples:
   Send code that appears in the session output:
     $ arf ipc send 'library(dplyr)'
@@ -139,13 +100,7 @@ Examples:
 
   Target a specific session:
     $ arf ipc send --pid 12345 'print(mtcars)'")]
-    Send {
-        /// R code to send (reads from stdin if omitted)
-        code: Option<String>,
-        /// PID of the target arf session (optional if only one session is running)
-        #[arg(long)]
-        pid: Option<u32>,
-    },
+    Send(IpcSendArgs),
     /// Get session information as JSON (arf + R environment)
     ///
     /// Returns structured session information including arf version, OS,
@@ -163,7 +118,7 @@ Examples:
     ///
     /// Output is pretty-printed when writing to a terminal, and compact
     /// JSON when piped to another program.
-    #[command(after_long_help = "\
+    #[usage(after_long_help = "\
 Examples:
   Get session info (pretty-printed on terminal):
     $ arf ipc session
@@ -173,51 +128,36 @@ Examples:
 
   Check loaded namespaces:
     $ arf ipc session | jq '.r.loaded_namespaces'")]
-    Session {
-        /// PID of the target arf session (optional if only one session is running)
-        #[arg(long)]
-        pid: Option<u32>,
-    },
+    Session(IpcSessionArgs),
     /// Shut down a running arf headless session (returns JSON `{"accepted": true}`)
-    #[command(after_long_help = "\
+    #[usage(after_long_help = "\
 Examples:
   Shut down the only running session:
     $ arf ipc shutdown
 
   Shut down a specific session:
     $ arf ipc shutdown --pid 12345")]
-    Shutdown {
-        /// PID of the target arf session (optional if only one session is running)
-        #[arg(long)]
-        pid: Option<u32>,
-    },
+    Shutdown(IpcShutdownArgs),
     /// Interrupt the active IPC evaluation in a running session
     ///
     /// Returns JSON with `accepted` and, when accepted, the targeted
     /// `execution_id`. An omitted execution ID targets the execution active
     /// when the server receives this request.
-    #[command(after_long_help = "\
+    #[usage(after_long_help = "\
 Examples:
   Interrupt the active IPC evaluation:
     $ arf ipc interrupt
 
   Interrupt a specific execution in a session:
     $ arf ipc interrupt --pid 12345 --execution-id 7")]
-    Interrupt {
-        /// PID of the target arf session (optional if only one session is running)
-        #[arg(long)]
-        pid: Option<u32>,
-        /// Interrupt only this active execution ID
-        #[arg(long)]
-        execution_id: Option<u64>,
-    },
+    Interrupt(IpcInterruptArgs),
     /// Query command history from a running session
     ///
     /// Returns history entries as JSON, newest first. Output is
     /// pretty-printed when writing to a terminal and compact when piped.
     /// Only completed commands are recorded; a currently executing
     /// command will not appear until it finishes.
-    #[command(after_long_help = "\
+    #[usage(after_long_help = "\
 Examples:
   Show recent history (default 50 entries):
     $ arf ipc history
@@ -242,57 +182,141 @@ Examples:
 
   Extract commands with jq:
     $ arf ipc history | jq -r '.entries[].command'")]
-    History {
-        /// Maximum number of entries to return (must be positive)
-        #[arg(long, default_value = "50", value_parser = clap::value_parser!(i64).range(1..))]
-        limit: i64,
-        /// Include entries from all sessions, not just the current one
-        #[arg(long)]
-        all_sessions: bool,
-        /// Filter entries by exact working directory
-        #[arg(long)]
-        cwd: Option<String>,
-        /// Filter entries whose command contains this substring
-        #[arg(long)]
-        grep: Option<String>,
-        /// Only return entries after this timestamp (RFC 3339 or YYYY-MM-DD)
-        #[arg(long)]
-        since: Option<String>,
-        /// PID of the target arf session (optional if only one session is running)
-        #[arg(long)]
-        pid: Option<u32>,
-    },
+    History(IpcHistoryArgs),
     /// Search and retrieve installed R help pages
-    #[command(subcommand)]
-    RHelp(RHelpAction),
+    RHelp(RHelpArgs),
 }
 
-#[derive(Subcommand, Debug)]
+#[derive(usage_rs::Args, Debug)]
+#[usage(args_override_self = false)]
+pub(crate) struct IpcAttachArgs {
+    /// PID of the target arf session (optional if only one session is running)
+    #[usage(long)]
+    pub(crate) pid: Option<u32>,
+    /// Initial event subscription pattern (repeat for multiple patterns)
+    #[usage(long, var)]
+    pub(crate) subscribe: Vec<String>,
+}
+
+#[derive(usage_rs::Args, Debug)]
+#[usage(args_override_self = false)]
+pub(crate) struct IpcEvalArgs {
+    /// Request a cooperative interrupt after this many milliseconds of execution
+    #[usage(long)]
+    pub(crate) execution_timeout: Option<TimeoutMs>,
+    /// R code to evaluate (reads from stdin if omitted)
+    pub(crate) code: Option<String>,
+    /// PID of the target arf session (optional if only one session is running)
+    #[usage(long)]
+    pub(crate) pid: Option<u32>,
+    /// Also show output in the session (REPL or headless stdout)
+    #[usage(long)]
+    pub(crate) visible: bool,
+    /// Timeout in milliseconds for waiting for the response (default: 300000 = 5 minutes).
+    /// This does NOT cancel the R evaluation — long-running code keeps R busy after timeout.
+    #[usage(long)]
+    pub(crate) timeout: Option<u64>,
+}
+
+#[derive(usage_rs::Args, Debug)]
+#[usage(args_override_self = false)]
+pub(crate) struct IpcCallArgs {
+    /// Name of the exposed handler
+    pub(crate) handler: String,
+    /// JSON arguments (defaults to null)
+    #[usage(long, default = "null")]
+    pub(crate) args: String,
+    /// Maximum time in milliseconds to wait for the handler to start
+    #[usage(long, alias = "queue-timeout-ms")]
+    pub(crate) queue_timeout: Option<TimeoutMs>,
+    /// Maximum handler execution time in milliseconds
+    #[usage(long, alias = "execution-timeout-ms")]
+    pub(crate) execution_timeout: Option<TimeoutMs>,
+    /// PID of the target arf session (optional if only one session is running)
+    #[usage(long)]
+    pub(crate) pid: Option<u32>,
+}
+
+#[derive(usage_rs::Args, Debug)]
+#[usage(args_override_self = false)]
+pub(crate) struct IpcSendArgs {
+    /// R code to send (reads from stdin if omitted)
+    pub(crate) code: Option<String>,
+    /// PID of the target arf session (optional if only one session is running)
+    #[usage(long)]
+    pub(crate) pid: Option<u32>,
+}
+
+#[derive(usage_rs::Args, Debug)]
+#[usage(args_override_self = false)]
+pub(crate) struct IpcSessionArgs {
+    /// PID of the target arf session (optional if only one session is running)
+    #[usage(long)]
+    pub(crate) pid: Option<u32>,
+}
+
+#[derive(usage_rs::Args, Debug)]
+#[usage(args_override_self = false)]
+pub(crate) struct IpcShutdownArgs {
+    /// PID of the target arf session (optional if only one session is running)
+    #[usage(long)]
+    pub(crate) pid: Option<u32>,
+}
+
+#[derive(usage_rs::Args, Debug)]
+#[usage(args_override_self = false)]
+pub(crate) struct IpcInterruptArgs {
+    /// PID of the target arf session (optional if only one session is running)
+    #[usage(long)]
+    pub(crate) pid: Option<u32>,
+    /// Interrupt only this active execution ID
+    #[usage(long)]
+    pub(crate) execution_id: Option<u64>,
+}
+
+#[derive(usage_rs::Args, Debug)]
+#[usage(args_override_self = false)]
+pub(crate) struct IpcHistoryArgs {
+    /// Maximum number of entries to return (must be positive)
+    #[usage(long, default = "50")]
+    pub(crate) limit: HistoryLimit,
+    /// Include entries from all sessions, not just the current one
+    #[usage(long)]
+    pub(crate) all_sessions: bool,
+    /// Filter entries by exact working directory
+    #[usage(long)]
+    pub(crate) cwd: Option<String>,
+    /// Filter entries whose command contains this substring
+    #[usage(long)]
+    pub(crate) grep: Option<String>,
+    /// Only return entries after this timestamp (RFC 3339 or YYYY-MM-DD)
+    #[usage(long)]
+    pub(crate) since: Option<String>,
+    /// PID of the target arf session (optional if only one session is running)
+    #[usage(long)]
+    pub(crate) pid: Option<u32>,
+}
+
+#[derive(usage_rs::Args, Debug)]
+#[usage(args_override_self = false)]
+pub(crate) struct RHelpArgs {
+    #[usage(subcommand)]
+    pub(crate) action: RHelpAction,
+}
+
+#[derive(usage_rs::Subcommands, Debug)]
 pub(crate) enum RHelpAction {
     /// Search installed R help topics without evaluating R
-    #[command(after_long_help = "\
+    #[usage(after_long_help = "\
 Examples:
   Search topics and aliases:
     $ arf ipc r-help search --query linear
 
   List topics from one package:
     $ arf ipc r-help search --package stats --limit 20")]
-    Search {
-        /// Fuzzy search topic, aliases, help key, package::name, and title (smart case)
-        #[arg(long)]
-        query: Option<String>,
-        /// Restrict results to this exact package name
-        #[arg(long)]
-        package: Option<String>,
-        /// Maximum number of results (default 50, maximum 200)
-        #[arg(long, default_value = "50", value_parser = parse_help_topics_limit)]
-        limit: usize,
-        /// PID of the target arf session (optional if only one session is running)
-        #[arg(long)]
-        pid: Option<u32>,
-    },
+    Search(RHelpSearchArgs),
     /// Get one R help page as Markdown without evaluating R
-    #[command(after_long_help = "\
+    #[usage(after_long_help = "\
 Examples:
   Get a topic:
     $ arf ipc r-help show mean
@@ -302,31 +326,94 @@ Examples:
 
   Resolve unqualified links relative to a package:
     $ arf ipc r-help show lm --current-package stats")]
-    Show {
-        /// Help topic name
-        topic: String,
-        /// Restrict lookup to this exact package name
-        #[arg(long)]
-        package: Option<String>,
-        /// Prefer this package for unqualified topic references
-        #[arg(long)]
-        current_package: Option<String>,
-        /// Select a candidate's help database key (requires --package)
-        #[arg(long, requires = "package")]
-        help_key: Option<String>,
-        /// PID of the target arf session (optional if only one session is running)
-        #[arg(long)]
-        pid: Option<u32>,
-    },
+    Show(RHelpShowArgs),
 }
 
-fn parse_help_topics_limit(value: &str) -> Result<usize, String> {
-    let limit = value
-        .parse::<usize>()
-        .map_err(|error| format!("invalid help topic limit: {error}"))?;
-    if (1..=200).contains(&limit) {
-        Ok(limit)
-    } else {
-        Err("help topic limit must be between 1 and 200".to_owned())
+#[derive(usage_rs::Args, Debug)]
+#[usage(args_override_self = false)]
+pub(crate) struct RHelpSearchArgs {
+    /// Fuzzy search topic, aliases, help key, package::name, and title (smart case)
+    #[usage(long)]
+    pub(crate) query: Option<String>,
+    /// Restrict results to this exact package name
+    #[usage(long)]
+    pub(crate) package: Option<String>,
+    /// Maximum number of results (default 50, maximum 200)
+    #[usage(long, default = "50")]
+    pub(crate) limit: HelpTopicsLimit,
+    /// PID of the target arf session (optional if only one session is running)
+    #[usage(long)]
+    pub(crate) pid: Option<u32>,
+}
+
+#[derive(usage_rs::Args, Debug)]
+#[usage(args_override_self = false)]
+pub(crate) struct RHelpShowArgs {
+    /// Help topic name
+    pub(crate) topic: String,
+    /// Restrict lookup to this exact package name
+    #[usage(long)]
+    pub(crate) package: Option<String>,
+    /// Prefer this package for unqualified topic references
+    #[usage(long)]
+    pub(crate) current_package: Option<String>,
+    /// Select a candidate's help database key (requires --package)
+    #[usage(long, requires("--package"))]
+    pub(crate) help_key: Option<String>,
+    /// PID of the target arf session (optional if only one session is running)
+    #[usage(long)]
+    pub(crate) pid: Option<u32>,
+}
+
+/// A timeout in milliseconds between 1 and 300000.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TimeoutMs(pub(crate) u64);
+
+impl std::str::FromStr for TimeoutMs {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let millis = value.parse::<u64>().map_err(|error| error.to_string())?;
+        if (1..=300_000).contains(&millis) {
+            Ok(Self(millis))
+        } else {
+            Err(format!("{millis} is not in 1..=300000"))
+        }
+    }
+}
+
+/// A positive number of history entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HistoryLimit(pub(crate) i64);
+
+impl std::str::FromStr for HistoryLimit {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let limit = value.parse::<i64>().map_err(|error| error.to_string())?;
+        if limit >= 1 {
+            Ok(Self(limit))
+        } else {
+            Err(format!("{limit} is not in 1.."))
+        }
+    }
+}
+
+/// A number of help topics between 1 and 200.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HelpTopicsLimit(pub(crate) usize);
+
+impl std::str::FromStr for HelpTopicsLimit {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let limit = value
+            .parse::<usize>()
+            .map_err(|error| format!("invalid help topic limit: {error}"))?;
+        if (1..=200).contains(&limit) {
+            Ok(Self(limit))
+        } else {
+            Err("help topic limit must be between 1 and 200".to_owned())
+        }
     }
 }

@@ -1,20 +1,20 @@
-use clap::{Args, Subcommand};
-
 /// R source commands.
-#[derive(Args, Debug)]
+#[derive(usage_rs::Args, Debug)]
+#[usage(args_override_self = false)]
 pub(crate) struct RArgs {
-    #[command(subcommand)]
+    #[usage(subcommand)]
     pub(crate) command: RCommand,
 }
 
-#[derive(Subcommand, Debug)]
+#[derive(usage_rs::Subcommands, Debug)]
 pub(crate) enum RCommand {
     /// Resolve the R installation arf would use without starting R.
     Resolve(ResolveArgs),
 }
 
-#[derive(Args, Debug)]
+#[derive(usage_rs::Args, Debug)]
+#[usage(args_override_self = false)]
 pub(crate) struct ResolveArgs {
-    #[command(flatten)]
+    #[usage(flatten)]
     pub(crate) r_source: super::shared::RSourceArgs,
 }

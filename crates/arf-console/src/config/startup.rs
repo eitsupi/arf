@@ -1,6 +1,5 @@
 //! Startup configuration.
 
-use clap::ValueEnum;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -38,7 +37,16 @@ impl Default for StartupConfig {
 
 /// Reprex execution mode.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ValueEnum, Default,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    usage_rs::ValueEnum,
+    Default,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum ReprexMode {

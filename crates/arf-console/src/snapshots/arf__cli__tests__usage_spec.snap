@@ -1,0 +1,764 @@
+---
+source: crates/arf-console/src/cli/mod.rs
+expression: "without_version(&Cli::to_kdl())"
+---
+name arf
+bin arf
+version "[VERSION]"
+about "A cross-platform R console written in Rust."
+unknown_flags error
+args_override_self #false
+flagset r-source-args {
+    flag "-c --config" help="Path to configuration file" {
+        long_help #"""
+Path to configuration file
+
+Env: ARF_CONFIG
+"""#
+        arg <CONFIG>
+    }
+    flag --r-home help="Highest-priority R source: use this explicit R_HOME path" {
+        long_help #"""
+Highest-priority R source: use this explicit R_HOME path
+
+Mutually exclusive with --with-r-version and --r-provider.
+
+Takes precedence over ARF_R_HOME, ARF_R_VERSION, ARF_R_PROVIDER, r_source_overrides and startup.r_source.
+
+Config: startup.r_source
+"""#
+        conflicts --with-r-version --r-provider
+        arg <R_HOME>
+    }
+    flag --with-r-version help="Highest-priority R source: use this R version via rig" {
+        long_help #"""
+Highest-priority R source: use this R version via rig
+
+Accepts a rig alias (e.g. "release"), "default", a rig-assigned name, a full version ("4.4.1"), a partial version ("4.4" or "4", matching the latest release in that series), or a version range in the style Cargo and npm use ("^4.4", ">=4.3, <5.0").
+
+Requires rig. Candidates are limited to R versions rig has installed (from `rig list --json`); the version string is never passed to rig.
+
+Takes precedence over ARF_R_HOME, ARF_R_VERSION, ARF_R_PROVIDER, r_source_overrides and startup.r_source.
+
+Config: startup.r_source
+"""#
+        conflicts --r-home --r-provider
+        arg <R_VERSION>
+    }
+    flag --r-provider help="Use R from an externally activated provider environment" {
+        long_help #"""
+Use R from an externally activated provider environment
+
+Currently supported: pixi, rig-project. This does not activate, synchronize, or install an environment.
+
+Takes precedence over ARF_R_HOME, ARF_R_VERSION, ARF_R_PROVIDER, r_source_overrides and startup.r_source.
+"""#
+        conflicts --r-home --with-r-version
+        arg <R_PROVIDER> {
+            choices pixi rig-project
+        }
+    }
+    flag --no-r-source-overrides help="Disable experimental directory-level R source overrides" {
+        long_help #"""
+Disable experimental directory-level R source overrides
+
+This only disables r_source_overrides. An R source given by --r-home, --with-r-version, --r-provider, ARF_R_HOME, ARF_R_VERSION or ARF_R_PROVIDER still applies.
+
+Config: [experimental].r_source_overrides
+"""#
+    }
+    flag --no-r-auto-discovery help="Test-support flag for reproducing a machine with no R installed" hide=#true {
+        long_help #"""
+Test-support flag for reproducing a machine with no R installed
+
+Integration tests spawn the real binary as a child process, so no in-process injection point works. Using this normally breaks the fidelity of `arf r resolve`, so it is hidden.
+"""#
+    }
+}
+flagset r-compat-args {
+    flag --vanilla help="Start R in vanilla mode (no init files, no save/restore)"
+    flag --no-environ help="[R] Don't read the site and user environment files" hide_short_help=#true
+    flag --no-site-file help="[R] Don't read the site-wide Rprofile" hide_short_help=#true
+    flag --no-init-file help="[R] Don't read the user's .Rprofile" hide_short_help=#true
+    flag --max-connections help="[R] Set max number of connections to N" hide=#true {
+        arg <MAX_CONNECTIONS>
+    }
+    flag --max-ppsize help="[R] Set max size of protect stack to N" hide=#true {
+        arg <MAX_PPSIZE>
+    }
+    flag --min-nsize help="[R] Set min number of fixed size obj's (\"cons cells\") to N" hide=#true {
+        arg <MIN_NSIZE>
+    }
+    flag --min-vsize help="[R] Set vector heap minimum to N bytes; '4M' = 4 MegaB" hide=#true {
+        arg <MIN_VSIZE>
+    }
+}
+flagset history-options {
+    flag --history-dir help="Custom history directory (overrides the default location)" hide_short_help=#true {
+        long_help #"""
+Custom history directory (overrides the default location)
+
+R history is stored at `{dir}/r.db`. The interactive console also stores shell history at `{dir}/shell.db`.
+
+Env: ARF_HISTORY_DIR
+
+Config: history.mode = { dir = "..." }
+"""#
+        arg <HISTORY_DIR>
+    }
+    flag --no-history help="Keep history only in memory for this session (no history loaded or saved)" hide_short_help=#true {
+        long_help #"""
+Keep history only in memory for this session (no history loaded or saved)
+
+Overrides config: history.mode = "volatile"
+"""#
+    }
+}
+flag "-e --eval" help="Evaluate R expression and exit" {
+    arg <EVAL>
+}
+flag "-f --file" help="[R] Take input from FILE" hide_short_help=#true conflicts=--eval {
+    arg <FILE>
+}
+flag --reprex help="Set reprex mode (off, on, or format)." {
+    long_help #"""
+Set reprex mode (off, on, or format).
+
+Config: startup.reprex
+"""#
+    arg <MODE> {
+        choices {
+            choice off help="Evaluate normally."
+            choice on help="Evaluate and show reprex output."
+            choice format help="Format code with the configured formatter before reprex evaluation."
+        }
+    }
+}
+use r-source-args
+flag --no-banner help="Suppress the startup banner" {
+    long_help #"""
+Suppress the startup banner
+
+Config: show_banner
+"""#
+}
+use r-compat-args
+flag "-q --quiet" help="[R] Don't print R startup message" hide_short_help=#true {
+    alias --silent hide=#true
+}
+flag --no-save help="[R] Don't save workspace at end of session (default)" hide_short_help=#true
+flag --save help="[R] Save workspace at end of session" hide_short_help=#true conflicts=--no-save
+flag --no-restore help="[R] Don't restore previously saved objects (default)" hide_short_help=#true
+flag --no-restore-data help="[R] Don't restore previously saved objects" hide_short_help=#true
+flag --restore-data help="[R] Restore previously saved objects" hide_short_help=#true {
+    conflicts --no-restore --no-restore-data
+}
+flag --interactive help="[R] Force R to run interactively (no-op, always interactive)" hide=#true
+flag --no-echo help="[R] Don't echo input (no-op, arf controls its own echo)" hide_short_help=#true
+flag --slave help="[R] Combine --quiet --no-save --no-restore (deprecated in R 4.0, use --no-echo)" hide=#true
+flag --restore help="[R] Restore previously saved objects (opposite of --no-restore)" hide=#true {
+    conflicts --no-restore --no-restore-data
+}
+flag --verbose help="[R] Print more information about progress (no-op)" hide=#true
+flag --encoding help="[R] Specify encoding to be used for stdin (no-op)" hide=#true {
+    arg <ENCODING>
+}
+flag "-d --debugger" help="[R] Run R through debugger NAME (no-op)" hide=#true {
+    arg <DEBUGGER>
+}
+flag --debugger-args help="[R] Pass ARGS as arguments to the debugger (no-op)" hide=#true {
+    arg <DEBUGGER_ARGS>
+}
+flag "-g --gui" help="[R] Use TYPE as GUI (no-op)" hide=#true {
+    arg <GUI>
+}
+flag --arch help="[R] Specify a sub-architecture (no-op)" hide=#true {
+    arg <ARCH>
+}
+flag --args help="[R] In R, skip the rest of the command line. arf accepts this flag for compatibility but does NOT consume trailing arguments; unknown flags after --args will still cause a parse error." hide=#true
+flag --no-readline help="[R] Don't use readline (no-op)" hide=#true
+flag --no-restore-history help="[R] Don't restore history (no-op)" hide=#true
+flag --with-ipc help="Enable IPC server for external tool access (AI agents, vscode-R, etc.)" {
+    long_help #"""
+Enable IPC server for external tool access (AI agents, vscode-R, etc.)
+
+Starts the IPC server alongside the interactive REPL, allowing external tools to call `arf ipc eval`, `arf ipc send`, etc. For headless (no REPL) usage, see `arf headless` instead.
+"""#
+}
+flag --ipc-expose help="Expose a named list of R functions to IPC clients." {
+    long_help #"""
+Expose a named list of R functions to IPC clients.
+
+Evaluate EXPRESSION after startup profiles; it must return a named list of functions. Requires --with-ipc. Exposure failures abort startup.
+"""#
+    arg <EXPRESSION>
+}
+flag --ipc-bind help="Bind IPC socket to a specific path instead of the default (requires --with-ipc)" {
+    long_help #"""
+Bind IPC socket to a specific path instead of the default (requires --with-ipc)
+
+Unix: filesystem path (e.g. /tmp/my-arf.sock) Windows: named pipe path (e.g. \\.\pipe\my-arf)
+"""#
+    arg <IPC_BIND>
+}
+flag --ipc-pid-file help="Write server PID to a file on startup (requires --with-ipc)" {
+    long_help #"""
+Write server PID to a file on startup (requires --with-ipc)
+
+The file is removed when the REPL exits. Startup fails if the file cannot be written, so the editor is guaranteed to own the session or get an error — there is no silent fallback.
+"""#
+    arg <IPC_PID_FILE>
+}
+flag --ipc-eval-allow-function help="Add an exact function target to the IPC evaluate allowlist. May be repeated; package-qualified targets use `package::function`." var=#true {
+    arg <IPC_EVAL_ALLOW_FUNCTION>
+}
+flag --ipc-eval-unrestricted help="Disable the IPC evaluate allowlist for this server startup only."
+flag --no-auto-match help="Disable auto-matching of brackets and quotes (for testing)" hide=#true
+flag --no-completion help="Disable completion menu (for testing)" hide=#true
+use history-options
+flag "-h --help" help="Print help" action=help builtin=#true
+flag "-V --version" help="Print version" action=version builtin=#true
+complete file type=path
+complete config type=path
+complete r_home type=dir
+complete ipc_bind type=path
+complete ipc_pid_file type=path
+complete history_dir type=dir
+complete r_version run="arf __complete_word__ --candidates r_version --line={{ words | shell_join | shell_quote }}"
+cmd completions help="Generate shell completion scripts" args_override_self=#false {
+    flag "-h --help" help="Print help" action=help builtin=#true
+    arg <SHELL> help="The shell to generate completions for" {
+        choices {
+            choice bash
+            choice elvish
+            choice fish
+            choice powershell
+            choice zsh
+        }
+    }
+}
+cmd config help="Configuration management" subcommand_required=#true args_override_self=#false {
+    flag "-h --help" help="Print help" action=help builtin=#true
+    cmd init help="Generate a default configuration file" args_override_self=#false {
+        flag "-f --force" help="Overwrite existing configuration file"
+        flag "-h --help" help="Print help" action=help builtin=#true
+    }
+    cmd check help="Validate the configuration file" args_override_self=#false {
+        long_help #"""
+Validate the configuration file
+
+Check the config file for syntax errors and report any issues. Exit code 0 means valid, non-zero means file not found or has errors.
+"""#
+        flag "-c --config" help="Path to configuration file to check (defaults to XDG config location)" {
+            long_help #"""
+Path to configuration file to check (defaults to XDG config location)
+
+Env: ARF_CONFIG
+"""#
+            arg <CONFIG>
+        }
+        flag "-h --help" help="Print help" action=help builtin=#true
+        complete config type=path
+    }
+}
+cmd history help="History management" subcommand_required=#true args_override_self=#false {
+    flag "-h --help" help="Print help" action=help builtin=#true
+    cmd schema help="Display history database schema and example R code" {
+        flag "-h --help" help="Print help" action=help builtin=#true
+    }
+    cmd import help="Import history from another source (experimental)" args_override_self=#false {
+        long_help #"""
+Import history from another source (experimental)
+
+Import command history from radian, R's native .Rhistory, or another arf database. This is an experimental feature and the format may change in future versions.
+"""#
+        flag --from help="Source format to import from" required=#true {
+            arg <FROM> {
+                choices {
+                    choice radian help="radian history file (~/.radian_history)"
+                    choice r help="R native history file (.Rhistory)"
+                    choice arf help="Another arf SQLite history database"
+                }
+            }
+        }
+        flag --file help="Path to the history file/database to import. Defaults: radian=~/.radian_history, r=.Rhistory, arf=persistent history `dir`/r.db" {
+            arg <FILE>
+        }
+        flag --hostname help="Override hostname for imported entries. Marks entries to distinguish them from native arf history" {
+            arg <HOSTNAME>
+        }
+        flag --dry-run help="Perform a dry run without actually importing"
+        flag --import-duplicates help="Import duplicate entries instead of skipping them. By default, entries that already exist in the target database are skipped (anti-join on command text and timestamp)."
+        flag --unified help="Force unified mode for metadata-less legacy files (imports both R and shell history)." {
+            long_help #"""
+Force unified mode for metadata-less legacy files (imports both R and shell history).
+
+Versioned arf metadata always identifies history databases and unified exports first. For metadata-less legacy files, the format is inferred by filename:
+  - 'r.db' or 'shell.db' → single-database mode (one history type)
+  - Other names (e.g., 'backup.db') → unified mode (both history types)
+
+Use this flag to force unified mode for metadata-less files even when named r.db/shell.db.
+"""#
+        }
+        flag --r-table help="Table name for R history when importing from unified export file" default=r {
+            arg <R_TABLE>
+        }
+        flag --shell-table help="Table name for shell history when importing from unified export file" default=shell {
+            arg <SHELL_TABLE>
+        }
+        flag "-h --help" help="Print help" action=help builtin=#true
+        complete file type=path
+    }
+    cmd migrate help="Copy history from the legacy default location to the current default location" args_override_self=#false {
+        long_help #"""
+Copy history from the legacy default location to the current default location
+
+Reads r.db and shell.db from the legacy default history directory and imports them into the current default history directory, skipping entries that already exist. The legacy location is never modified or deleted, and rerunning is safe.
+
+This command only moves history between the two default locations. An explicit history directory (--history-dir, ARF_HISTORY_DIR, or history.mode in the config file) does not change them. Use `arf history import --from arf` for other paths.
+
+Close other running arf sessions before migrating.
+"""#
+        flag --dry-run help="Show what would be migrated without changing anything"
+        flag "-h --help" help="Print help" action=help builtin=#true
+    }
+    cmd export help="Export history to a unified SQLite file (experimental)" args_override_self=#false {
+        long_help #"""
+Export history to a unified SQLite file (experimental)
+
+Export both R and shell history to a single SQLite file. This can be used as a backup or to transfer history between machines.
+"""#
+        flag --file help="Path to the output SQLite file" required=#true {
+            arg <FILE>
+        }
+        flag --r-table help="Table name for R history in the output file" default=r {
+            arg <R_TABLE>
+        }
+        flag --shell-table help="Table name for shell history in the output file" default=shell {
+            arg <SHELL_TABLE>
+        }
+        flag "-h --help" help="Print help" action=help builtin=#true
+        complete file type=path
+    }
+}
+cmd ipc help="Interact with a running arf session via IPC" subcommand_required=#true args_override_self=#false {
+    long_help #"""
+Interact with a running arf session via IPC
+
+Evaluate R code, send user input, or query session info in a running arf instance. The target session must have IPC enabled — via `arf headless`, `arf --with-ipc`, or the `:ipc start` meta command.
+"""#
+    after_long_help #"""
+Quick start:
+    # 1. Start a headless session (or use --with-ipc with the REPL)
+    $ arf headless --ipc-eval-allow-function '+' &
+
+    # 2. Check the session is running
+    $ arf ipc list
+
+    # 3. Evaluate R code and get structured JSON output
+    $ arf ipc eval '1 + 1'
+
+    # 4. Check session status (R version, loaded packages, etc.)
+    $ arf ipc session
+
+    # 5. Shut down when done
+    $ arf ipc shutdown
+
+Single-shot commands output JSON to stdout (pretty-printed on terminal, compact when piped). The attach bridge always emits newline-delimited JSON-RPC. Errors are written to stderr as JSON. Exit codes: 0 = success, 2 = client-side failure (transport error or missing/unreadable code input), 3 = session error, 4 = protocol error.
+
+Session discovery:
+  By default, sessions are discovered from the platform cache directory.
+  Set ARF_IPC_SESSIONS_DIR to explicitly override the session metadata directory for all IPC writers (`arf headless`, `--with-ipc`, `:ipc start`) and `arf ipc` readers.
+"""#
+    flag "-h --help" help="Print help" action=help builtin=#true
+    cmd list help="List active arf sessions as JSON" {
+        long_help #"""
+List active arf sessions as JSON
+
+Returns a JSON object with a `sessions` array. Each entry contains pid, r_version, r_home, socket_path, cwd, started_at, session_type, log_file, and history_session_id. Returns `{"sessions": []}` when no sessions are running (exit 0).
+"""#
+        after_long_help #"""
+Examples:
+  List all sessions:
+    $ arf ipc list
+
+  Extract PIDs with jq:
+    $ arf ipc list | jq '.sessions[].pid'
+"""#
+        flag "-h --help" help="Print help" action=help builtin=#true
+    }
+    cmd attach help="Bridge a long-lived IPC connection over stdin/stdout for editors and agents" args_override_self=#false {
+        long_help #"""
+Bridge a long-lived IPC connection over stdin/stdout for editors and agents
+
+Sends attach automatically, then relays newline-delimited JSON-RPC. Ends on stdin EOF, server disconnect, output failure, or SIGINT/SIGTERM. To watch events only, run from a terminal and keep stdin open.
+"""#
+        after_long_help #"""
+Examples:
+  Watch execution completion events from a terminal (Ctrl+C exits the bridge):
+    $ arf ipc attach --subscribe arf.execution_completed
+
+  Connect an editor or agent to a specific session:
+    $ arf ipc attach --pid 12345 --subscribe arf.execution_completed
+
+Keep stdin open while waiting for responses or events. Closing stdin ends the
+bridge immediately; outstanding responses may be lost. The R session keeps
+running when the bridge exits.
+"""#
+        flag --pid help="PID of the target arf session (optional if only one session is running)" {
+            arg <PID>
+        }
+        flag --subscribe help="Initial event subscription pattern (repeat for multiple patterns)" var=#true {
+            arg <SUBSCRIBE>
+        }
+        flag "-h --help" help="Print help" action=help builtin=#true
+    }
+    cmd eval help="Evaluate R code and return captured output as JSON" args_override_self=#false {
+        long_help #"""
+Evaluate R code and return captured output as JSON
+
+Returns a JSON object with stdout, stderr, value, and error fields. All fields are always present (null when not applicable). In silent mode (the default), the printed result appears in value rather than stdout. R evaluation errors are included in the error field with exit code 0 — they are a normal response, not an IPC failure.
+"""#
+        after_long_help #"""
+Examples:
+  Silent evaluation only runs allowlisted calls, so start the server with the
+  ones these examples use:
+    $ arf headless --ipc-eval-allow-function '+' \
+        --ipc-eval-allow-function 'Sys.sleep' \
+        --ipc-eval-allow-function 'getwd' &
+
+  Evaluate an expression:
+    $ arf ipc eval '1 + 1'
+
+  Pipe code via stdin:
+    $ echo '1 + 1' | arf ipc eval
+
+  Bound the wait for a reply without cancelling the R evaluation:
+    $ arf ipc eval --timeout 10000 'Sys.sleep(5); 42'
+
+  Request an interrupt after 1 second of execution, with time for the reply:
+    $ arf ipc eval --execution-timeout 1000 --timeout 10000 'Sys.sleep(30)'
+
+  Run it where the session shows it, which is why it needs no allowlist entry:
+    $ arf ipc eval --visible 'cat("hello\n")'
+
+  Target a specific session when multiple are running:
+    $ arf ipc eval --pid 12345 'getwd()'
+
+  Extract the value with jq:
+    $ arf ipc eval '1 + 1' | jq -r '.value'
+"""#
+        flag --execution-timeout help="Request a cooperative interrupt after this many milliseconds of execution" {
+            arg <EXECUTION_TIMEOUT>
+        }
+        flag --pid help="PID of the target arf session (optional if only one session is running)" {
+            arg <PID>
+        }
+        flag --visible help="Also show output in the session (REPL or headless stdout)"
+        flag --timeout help="Timeout in milliseconds for waiting for the response (default: 300000 = 5 minutes). This does NOT cancel the R evaluation — long-running code keeps R busy after timeout." {
+            arg <TIMEOUT>
+        }
+        flag "-h --help" help="Print help" action=help builtin=#true
+        arg "[CODE]" help="R code to evaluate (reads from stdin if omitted)"
+    }
+    cmd call help="Call an exposed R handler with JSON arguments" args_override_self=#false {
+        after_long_help #"""
+Examples:
+  Call a handler with a JSON object:
+    $ arf ipc call workspace/list --args '{"path":"."}'
+
+  Set independent queue and execution limits:
+    $ arf ipc call workspace/inspect --args '{}' --queue-timeout 5000 --execution-timeout 1000
+
+  Target a specific session:
+    $ arf ipc call workspace/list --pid 12345
+"""#
+        flag --args help="JSON arguments (defaults to null)" default="null" {
+            arg <ARGS>
+        }
+        flag --queue-timeout help="Maximum time in milliseconds to wait for the handler to start" {
+            alias --queue-timeout-ms hide=#true
+            arg <QUEUE_TIMEOUT>
+        }
+        flag --execution-timeout help="Maximum handler execution time in milliseconds" {
+            alias --execution-timeout-ms hide=#true
+            arg <EXECUTION_TIMEOUT>
+        }
+        flag --pid help="PID of the target arf session (optional if only one session is running)" {
+            arg <PID>
+        }
+        flag "-h --help" help="Print help" action=help builtin=#true
+        arg <HANDLER> help="Name of the exposed handler"
+    }
+    cmd send help="Send code as user input to a running session" args_override_self=#false {
+        long_help #"""
+Send code as user input to a running session
+
+Unlike `eval`, the code is executed as if the user typed it at the prompt. Output goes to the session's output streams (the REPL terminal or headless stdout/log file) and is not captured in the IPC response. Returns JSON `{"accepted": true}` on success.
+"""#
+        after_long_help #"""
+Examples:
+  Send code that appears in the session output:
+    $ arf ipc send 'library(dplyr)'
+
+  Pipe code via stdin:
+    $ echo 'library(dplyr)' | arf ipc send
+
+  Target a specific session:
+    $ arf ipc send --pid 12345 'print(mtcars)'
+"""#
+        flag --pid help="PID of the target arf session (optional if only one session is running)" {
+            arg <PID>
+        }
+        flag "-h --help" help="Print help" action=help builtin=#true
+        arg "[CODE]" help="R code to send (reads from stdin if omitted)"
+    }
+    cmd session help="Get session information as JSON (arf + R environment)" args_override_self=#false {
+        long_help #"""
+Get session information as JSON (arf + R environment)
+
+Returns structured session information including arf version, OS, log file path (if any), and R environment details (loaded namespaces, attached packages, library paths, locale, working directory, etc.).
+
+Unlike `eval "sessionInfo()"`, this returns machine-readable JSON that can be piped to jq or consumed by AI agents without parsing human-readable text output. When R is busy, arf-side information is still returned with `r` set to null and `r_unavailable_reason` / `hint` fields explaining the situation. The `log_file` field is null when no dedicated log file is configured (logging to stderr without redirection). The JSON shape is always consistent — check `r` for null to determine availability.
+
+Output is pretty-printed when writing to a terminal, and compact JSON when piped to another program.
+"""#
+        after_long_help #"""
+Examples:
+  Get session info (pretty-printed on terminal):
+    $ arf ipc session
+
+  Extract R version with jq:
+    $ arf ipc session | jq -r '.r.version'
+
+  Check loaded namespaces:
+    $ arf ipc session | jq '.r.loaded_namespaces'
+"""#
+        flag --pid help="PID of the target arf session (optional if only one session is running)" {
+            arg <PID>
+        }
+        flag "-h --help" help="Print help" action=help builtin=#true
+    }
+    cmd shutdown help="Shut down a running arf headless session (returns JSON `{\"accepted\": true}`)" args_override_self=#false {
+        after_long_help #"""
+Examples:
+  Shut down the only running session:
+    $ arf ipc shutdown
+
+  Shut down a specific session:
+    $ arf ipc shutdown --pid 12345
+"""#
+        flag --pid help="PID of the target arf session (optional if only one session is running)" {
+            arg <PID>
+        }
+        flag "-h --help" help="Print help" action=help builtin=#true
+    }
+    cmd interrupt help="Interrupt the active IPC evaluation in a running session" args_override_self=#false {
+        long_help #"""
+Interrupt the active IPC evaluation in a running session
+
+Returns JSON with `accepted` and, when accepted, the targeted `execution_id`. An omitted execution ID targets the execution active when the server receives this request.
+"""#
+        after_long_help #"""
+Examples:
+  Interrupt the active IPC evaluation:
+    $ arf ipc interrupt
+
+  Interrupt a specific execution in a session:
+    $ arf ipc interrupt --pid 12345 --execution-id 7
+"""#
+        flag --pid help="PID of the target arf session (optional if only one session is running)" {
+            arg <PID>
+        }
+        flag --execution-id help="Interrupt only this active execution ID" {
+            arg <EXECUTION_ID>
+        }
+        flag "-h --help" help="Print help" action=help builtin=#true
+    }
+    cmd history help="Query command history from a running session" args_override_self=#false {
+        long_help #"""
+Query command history from a running session
+
+Returns history entries as JSON, newest first. Output is pretty-printed when writing to a terminal and compact when piped. Only completed commands are recorded; a currently executing command will not appear until it finishes.
+"""#
+        after_long_help #"""
+Examples:
+  Show recent history (default 50 entries):
+    $ arf ipc history
+
+  Show last 10 entries:
+    $ arf ipc history --limit 10
+
+  Search for commands containing 'dplyr':
+    $ arf ipc history --grep dplyr
+
+  Filter by working directory:
+    $ arf ipc history --cwd /path/to/project
+
+  Show entries since a date:
+    $ arf ipc history --since 2026-03-29
+
+  Include history from all sessions (not just current):
+    $ arf ipc history --all-sessions
+
+  Combine filters:
+    $ arf ipc history --grep 'library' --limit 20
+
+  Extract commands with jq:
+    $ arf ipc history | jq -r '.entries[].command'
+"""#
+        flag --limit help="Maximum number of entries to return (must be positive)" default="50" {
+            arg <LIMIT>
+        }
+        flag --all-sessions help="Include entries from all sessions, not just the current one"
+        flag --cwd help="Filter entries by exact working directory" {
+            arg <CWD>
+        }
+        flag --grep help="Filter entries whose command contains this substring" {
+            arg <GREP>
+        }
+        flag --since help="Only return entries after this timestamp (RFC 3339 or YYYY-MM-DD)" {
+            arg <SINCE>
+        }
+        flag --pid help="PID of the target arf session (optional if only one session is running)" {
+            arg <PID>
+        }
+        flag "-h --help" help="Print help" action=help builtin=#true
+    }
+    cmd r-help help="Search and retrieve installed R help pages" subcommand_required=#true args_override_self=#false {
+        flag "-h --help" help="Print help" action=help builtin=#true
+        cmd search help="Search installed R help topics without evaluating R" args_override_self=#false {
+            after_long_help #"""
+Examples:
+  Search topics and aliases:
+    $ arf ipc r-help search --query linear
+
+  List topics from one package:
+    $ arf ipc r-help search --package stats --limit 20
+"""#
+            flag --query help="Fuzzy search topic, aliases, help key, package::name, and title (smart case)" {
+                arg <QUERY>
+            }
+            flag --package help="Restrict results to this exact package name" {
+                arg <PACKAGE>
+            }
+            flag --limit help="Maximum number of results (default 50, maximum 200)" default="50" {
+                arg <LIMIT>
+            }
+            flag --pid help="PID of the target arf session (optional if only one session is running)" {
+                arg <PID>
+            }
+            flag "-h --help" help="Print help" action=help builtin=#true
+        }
+        cmd show help="Get one R help page as Markdown without evaluating R" args_override_self=#false {
+            after_long_help #"""
+Examples:
+  Get a topic:
+    $ arf ipc r-help show mean
+
+  Select a package when the topic is ambiguous:
+    $ arf ipc r-help show mean --package base
+
+  Resolve unqualified links relative to a package:
+    $ arf ipc r-help show lm --current-package stats
+"""#
+            flag --package help="Restrict lookup to this exact package name" {
+                arg <PACKAGE>
+            }
+            flag --current-package help="Prefer this package for unqualified topic references" {
+                arg <CURRENT_PACKAGE>
+            }
+            flag --help-key help="Select a candidate's help database key (requires --package)" requires=--package {
+                arg <HELP_KEY>
+            }
+            flag --pid help="PID of the target arf session (optional if only one session is running)" {
+                arg <PID>
+            }
+            flag "-h --help" help="Print help" action=help builtin=#true
+            arg <TOPIC> help="Help topic name"
+        }
+    }
+}
+cmd headless help="Run R with IPC server only (no interactive REPL)" args_override_self=#false {
+    long_help #"""
+Run R with IPC server only (no interactive REPL)
+
+Starts R and an IPC server without the interactive console. Useful for AI agents that only need IPC access, or for CI environments where a terminal is not available. Exit with Ctrl+C or `arf ipc shutdown`.
+"""#
+    after_long_help #"""
+Examples:
+  Start headless and evaluate R code:
+    $ arf headless --ipc-eval-allow-function '+' --ipc-eval-allow-function 'Sys.time' &
+    # (wait for the server to be ready)
+    $ arf ipc eval '1 + 1'
+
+  CI usage with JSON output:
+    $ arf headless --json | jq -r .socket_path
+
+  Run with logging to a file:
+    $ arf headless --log-file arf.log --ipc-pid-file arf.pid
+
+  Use a custom socket path:
+    $ arf headless --ipc-bind /tmp/my-arf.sock --ipc-pid-file arf.pid \
+        --ipc-eval-allow-function 'Sys.time' &
+    $ arf ipc eval --pid $(cat arf.pid) 'Sys.time()'
+
+  Shut down a headless session:
+    $ arf ipc shutdown
+"""#
+    use r-source-args
+    flag --ipc-bind help="Bind IPC socket to a specific path instead of the default. On Unix, ensure the parent directory is user-private (mode 0700) to avoid a brief permission window before the socket is restricted." {
+        long_help #"""
+Bind IPC socket to a specific path instead of the default. On Unix, ensure the parent directory is user-private (mode 0700) to avoid a brief permission window before the socket is restricted.
+
+Unix: filesystem path (e.g. /tmp/my-arf.sock) Windows: named pipe path (e.g. \\.\pipe\my-arf)
+"""#
+        arg <IPC_BIND>
+    }
+    flag --ipc-pid-file help="Write server PID to a file (removed on shutdown)" {
+        arg <IPC_PID_FILE>
+    }
+    flag --ipc-eval-allow-function help="Add an exact function target to the IPC evaluate allowlist. May be repeated; package-qualified targets use `package::function`." var=#true {
+        arg <IPC_EVAL_ALLOW_FUNCTION>
+    }
+    flag --ipc-eval-unrestricted help="Disable the IPC evaluate allowlist for this server startup only."
+    flag --ipc-expose help="Expose a named list of R functions to IPC clients." {
+        long_help #"""
+Expose a named list of R functions to IPC clients.
+
+Evaluate EXPRESSION after startup profiles; it must return a named list of functions. Exposure failures abort startup.
+"""#
+        arg <EXPRESSION>
+    }
+    flag --quiet help="Suppress status messages on stderr (IPC path, ready, shutdown)"
+    flag --json help="Print session info as JSON to stdout when ready" {
+        long_help #"""
+Print session info as JSON to stdout when ready
+
+Outputs a JSON object with pid, socket_path, r_version, etc. Implies --quiet (suppresses status messages on stderr). Pretty-printed when stdout is a terminal, compact when piped.
+"""#
+    }
+    flag --log-file help="Redirect log output to a file instead of stderr" {
+        arg <LOG_FILE>
+    }
+    use r-compat-args
+    use history-options
+    flag "-h --help" help="Print help" action=help builtin=#true
+    complete config type=path
+    complete r_home type=dir
+    complete ipc_bind type=path
+    complete ipc_pid_file type=path
+    complete log_file type=path
+    complete history_dir type=dir
+    complete r_version run="arf __complete_word__ --candidates r_version --line={{ words | shell_join | shell_quote }}"
+}
+cmd r help="R source resolution commands" subcommand_required=#true args_override_self=#false {
+    flag "-h --help" help="Print help" action=help builtin=#true
+    cmd resolve help="Resolve the R installation arf would use without starting R." args_override_self=#false {
+        use r-source-args
+        flag "-h --help" help="Print help" action=help builtin=#true
+        complete config type=path
+        complete r_home type=dir
+        complete r_version run="arf __complete_word__ --candidates r_version --line={{ words | shell_join | shell_quote }}"
+    }
+}

@@ -331,7 +331,7 @@ R_LIBS_USER="${R_LIBS_USER};${ARF_TEST_PROJECT_LIBRARY}"
 }
 
 /// Test that positional script argument is rejected (regression test).
-/// The old `arf file.R` syntax was removed; clap now rejects it as an unknown subcommand/argument.
+/// The old `arf file.R` syntax was removed; the parser rejects it as an unknown subcommand/argument.
 #[test]
 fn test_positional_script_rejected() {
     let output = sanitized_arf_command()
@@ -347,7 +347,7 @@ fn test_positional_script_rejected() {
     assert_eq!(
         output.status.code(),
         Some(2),
-        "positional script rejection should use clap's parse error exit code"
+        "positional script rejection should use the usage-error exit code"
     );
 
     let stderr = String::from_utf8_lossy(&output.stderr);

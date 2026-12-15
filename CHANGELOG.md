@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Shell completion scripts from `arf completions <shell>` now get candidates from the installed arf, such as the R versions rig has installed for `--with-r-version`. Regenerate scripts created by earlier versions.
+- `arf --help` and subcommand help pages now use a new layout.
+- On Windows, command-line paths containing an unpaired surrogate are now rejected. Use the matching environment variable (`ARF_CONFIG`, `ARF_R_HOME` or `ARF_HISTORY_DIR`) instead.
+
+### Fixed
+
+- fish completion now works with fish 4, including after `--r-home` and `--r-provider`.
+- Shell completion no longer offers hidden options.
+- An empty `ARF_HISTORY_DIR` no longer breaks commands that do not use history, such as `arf completions` and `arf ipc`.
+- `--history-dir` and `ARF_HISTORY_DIR` now accept paths that are not valid UTF-8, as `--config` and `--r-home` already do.
+
 ## [0.7.3] - 2026-12-14
 
 ### Added

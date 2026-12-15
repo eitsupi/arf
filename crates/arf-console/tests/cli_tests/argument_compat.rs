@@ -210,7 +210,7 @@ fn test_invalid_option_values_are_rejected() {
         Rejection {
             args: &["ipc", "interrupt", "--execution-id", "-1"],
             env: &[],
-            mentions: "-1",
+            mentions: "--execution-id",
         },
     ] {
         assert_rejected(&rejection);

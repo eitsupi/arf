@@ -1,7 +1,12 @@
 //! Handlers for `arf config`, `arf history`, and `arf ipc` subcommands.
 
 use crate::app::config_load::load_config_or_warn;
-use crate::cli::{ConfigAction, HistoryAction, ImportSource, IpcAction, RHelpAction};
+use crate::cli::{
+    ConfigAction, ConfigCheckArgs, ConfigInitArgs, HistoryAction, HistoryExportArgs,
+    HistoryImportArgs, HistoryMigrateArgs, ImportSource, IpcAction, IpcAttachArgs, IpcCallArgs,
+    IpcEvalArgs, IpcHistoryArgs, IpcInterruptArgs, IpcSendArgs, IpcSessionArgs, IpcShutdownArgs,
+    RHelpAction, RHelpSearchArgs, RHelpShowArgs,
+};
 use crate::config::{
     self, ConfigLoadError, config_file_path, init_config, load_config_from_path, mask_home_path,
 };
@@ -13,12 +18,14 @@ use anyhow::{Context, Result};
 /// Handle config subcommands.
 pub(crate) fn handle_config_command(action: &ConfigAction) -> Result<()> {
     match action {
-        ConfigAction::Init { force } => {
+        ConfigAction::Init(ConfigInitArgs { force }) => {
             let path = init_config(*force)?;
             println!("Configuration file created at: {}", path.display());
             Ok(())
         }
-        ConfigAction::Check { config: path } => handle_config_check(path.as_deref()),
+        ConfigAction::Check(ConfigCheckArgs { config: path }) => {
+            handle_config_check(path.as_deref())
+        }
     }
 }
 
@@ -77,7 +84,7 @@ pub(crate) fn handle_history_command(
     // `migrate` has fixed endpoints, so it never resolves or probes a location:
     // an unreadable default directory must not block the very command that
     // copies history out of it.
-    if let HistoryAction::Migrate { dry_run } = action {
+    if let HistoryAction::Migrate(HistoryMigrateArgs { dry_run }) = action {
         let explicit_dir = match &mode {
             config::HistoryMode::Persistent { dir: Some(dir) } => Some(dir.as_path()),
             _ => None,
@@ -92,7 +99,7 @@ pub(crate) fn handle_history_command(
     match action {
         HistoryAction::Schema => pager::history_schema::print_schema(&history_location)
             .context("Failed to display history schema"),
-        HistoryAction::Import {
+        HistoryAction::Import(HistoryImportArgs {
             from,
             file,
             hostname,
@@ -101,7 +108,7 @@ pub(crate) fn handle_history_command(
             unified,
             r_table,
             shell_table,
-        } => handle_history_import(
+        }) => handle_history_import(
             *from,
             file.as_ref(),
             hostname.as_deref(),
@@ -114,74 +121,86 @@ pub(crate) fn handle_history_command(
                 .directory()
                 .map(std::path::Path::to_path_buf),
         ),
-        HistoryAction::Migrate { .. } => unreachable!("migrate is handled before resolving"),
-        HistoryAction::Export {
+        HistoryAction::Migrate(_) => {
+            unreachable!("migrate is handled before resolving")
+        }
+        HistoryAction::Export(HistoryExportArgs {
             file,
             r_table,
             shell_table,
-        } => handle_history_export(file, r_table, shell_table, history_location.directory()),
+        }) => handle_history_export(file, r_table, shell_table, history_location.directory()),
     }
 }
 
 pub(crate) fn handle_ipc_command(action: &IpcAction) {
     match action {
         IpcAction::List => ipc::client::cmd_list(),
-        IpcAction::Attach { pid, subscribe } => ipc::bridge::cmd_attach(*pid, subscribe),
-        IpcAction::Eval {
+        IpcAction::Attach(IpcAttachArgs { pid, subscribe }) => {
+            ipc::bridge::cmd_attach(*pid, subscribe)
+        }
+        IpcAction::Eval(IpcEvalArgs {
             code,
             pid,
             visible,
             timeout,
             execution_timeout,
-        } => ipc::client::cmd_eval(
+        }) => ipc::client::cmd_eval(
             code.as_deref(),
             *pid,
             *visible,
             *timeout,
-            *execution_timeout,
+            execution_timeout.map(|timeout| timeout.0),
         ),
-        IpcAction::Call {
+        IpcAction::Call(IpcCallArgs {
             handler,
             args,
             queue_timeout,
             execution_timeout,
             pid,
-        } => ipc::client::cmd_call(handler, args, *pid, *queue_timeout, *execution_timeout),
-        IpcAction::Send { code, pid } => ipc::client::cmd_send(code.as_deref(), *pid),
-        IpcAction::Shutdown { pid } => ipc::client::cmd_shutdown(*pid),
-        IpcAction::Interrupt { pid, execution_id } => {
+        }) => ipc::client::cmd_call(
+            handler,
+            args,
+            *pid,
+            queue_timeout.map(|timeout| timeout.0),
+            execution_timeout.map(|timeout| timeout.0),
+        ),
+        IpcAction::Send(IpcSendArgs { code, pid }) => ipc::client::cmd_send(code.as_deref(), *pid),
+        IpcAction::Shutdown(IpcShutdownArgs { pid }) => ipc::client::cmd_shutdown(*pid),
+        IpcAction::Interrupt(IpcInterruptArgs { pid, execution_id }) => {
             ipc::client::cmd_interrupt(*pid, *execution_id)
         }
-        IpcAction::Session { pid } => ipc::client::cmd_session(*pid),
-        IpcAction::History {
+        IpcAction::Session(IpcSessionArgs { pid }) => ipc::client::cmd_session(*pid),
+        IpcAction::History(IpcHistoryArgs {
             limit,
             all_sessions,
             cwd,
             grep,
             since,
             pid,
-        } => ipc::client::cmd_history(
+        }) => ipc::client::cmd_history(
             *pid,
-            *limit,
+            limit.0,
             *all_sessions,
             cwd.as_deref(),
             grep.as_deref(),
             since.as_deref(),
         ),
-        IpcAction::RHelp(action) => match action {
-            RHelpAction::Search {
+        IpcAction::RHelp(args) => match &args.action {
+            RHelpAction::Search(RHelpSearchArgs {
                 query,
                 package,
                 limit,
                 pid,
-            } => ipc::client::cmd_r_help_search(*pid, query.as_deref(), package.as_deref(), *limit),
-            RHelpAction::Show {
+            }) => {
+                ipc::client::cmd_r_help_search(*pid, query.as_deref(), package.as_deref(), limit.0)
+            }
+            RHelpAction::Show(RHelpShowArgs {
                 topic,
                 package,
                 current_package,
                 help_key,
                 pid,
-            } => ipc::client::cmd_r_help_show(
+            }) => ipc::client::cmd_r_help_show(
                 *pid,
                 topic,
                 package.as_deref(),

@@ -1,130 +1,143 @@
 ---
 source: crates/arf-console/src/cli/mod.rs
-expression: help
+expression: "help_page(&[\"headless\"])"
 ---
 Run R with IPC server only (no interactive REPL)
 
-Starts R and an IPC server without the interactive console. Useful for AI agents that only need IPC access, or for CI environments where a terminal is not available. Exit with Ctrl+C or `arf ipc shutdown`.
+Starts R and an IPC server without the interactive console. Useful for AI agents
+that only need IPC access, or for CI environments where a terminal is not
+available. Exit with Ctrl+C or `arf ipc shutdown`.
 
-Usage: headless [OPTIONS]
+Usage: arf headless [FLAGS]
 
-Options:
-  -c, --config <CONFIG>
-          Path to configuration file
-          
-          [env: ARF_CONFIG=]
+Flags:
+  -c, --config <CONFIG>           Path to configuration file
 
-      --r-home <R_HOME>
-          Highest-priority R source: use this explicit R_HOME path
-          
-          Mutually exclusive with --with-r-version and --r-provider.
-          
-          Takes precedence over ARF_R_HOME, ARF_R_VERSION, ARF_R_PROVIDER, r_source_overrides and startup.r_source.
-          
-          Config: startup.r_source
+                                  Env: ARF_CONFIG
+      --r-home <R_HOME>           Highest-priority R source: use this explicit
+                                  R_HOME path
 
-      --with-r-version <R_VERSION>
-          Highest-priority R source: use this R version via rig
-          
-          Accepts a rig alias (e.g. "release"), "default", a rig-assigned name, a full version ("4.4.1"), a partial version ("4.4" or "4", matching the latest release in that series), or a version range in the style Cargo and npm use ("^4.4", ">=4.3, <5.0").
-          
-          Requires rig. Candidates are limited to R versions rig has installed (from `rig list --json`); the version string is never passed to rig.
-          
-          Takes precedence over ARF_R_HOME, ARF_R_VERSION, ARF_R_PROVIDER, r_source_overrides and startup.r_source.
-          
-          Config: startup.r_source
+                                  Mutually exclusive with --with-r-version and
+                                  --r-provider.
 
-      --r-provider <R_PROVIDER>
-          Use R from an externally activated provider environment
-          
-          Currently supported: pixi, rig-project. This does not activate, synchronize, or install an environment.
-          
-          Takes precedence over ARF_R_HOME, ARF_R_VERSION, ARF_R_PROVIDER, r_source_overrides and startup.r_source.
-          
-          [possible values: pixi, rig-project]
+                                  Takes precedence over ARF_R_HOME,
+                                  ARF_R_VERSION, ARF_R_PROVIDER,
+                                  r_source_overrides and startup.r_source.
 
-      --no-r-source-overrides
-          Disable experimental directory-level R source overrides
-          
-          This only disables r_source_overrides. An R source given by --r-home, --with-r-version, --r-provider, ARF_R_HOME, ARF_R_VERSION or ARF_R_PROVIDER still applies.
-          
-          Config: [experimental].r_source_overrides
+                                  Config: startup.r_source
+      --with-r-version <R_VERSION>  Highest-priority R source: use this R
+                                  version via rig
 
-      --ipc-bind <BIND>
-          Bind IPC socket to a specific path instead of the default. On Unix, ensure the parent directory is user-private (mode 0700) to avoid a brief permission window before the socket is restricted.
-          
-          Unix: filesystem path (e.g. /tmp/my-arf.sock) Windows: named pipe path (e.g. \\.\pipe\my-arf)
+                                  Accepts a rig alias (e.g. "release"),
+                                  "default", a rig-assigned name, a full version
+                                  ("4.4.1"), a partial version ("4.4" or "4",
+                                  matching the latest release in that series),
+                                  or a version range in the style Cargo and npm
+                                  use ("^4.4", ">=4.3, <5.0").
 
-      --ipc-pid-file <PID_FILE>
-          Write server PID to a file (removed on shutdown)
+                                  Requires rig. Candidates are limited to R
+                                  versions rig has installed (from `rig list
+                                  --json`); the version string is never passed
+                                  to rig.
 
+                                  Takes precedence over ARF_R_HOME,
+                                  ARF_R_VERSION, ARF_R_PROVIDER,
+                                  r_source_overrides and startup.r_source.
+
+                                  Config: startup.r_source
+      --r-provider <R_PROVIDER>   Use R from an externally activated provider
+                                  environment
+
+                                  Currently supported: pixi, rig-project. This
+                                  does not activate, synchronize, or install an
+                                  environment.
+
+                                  Takes precedence over ARF_R_HOME,
+                                  ARF_R_VERSION, ARF_R_PROVIDER,
+                                  r_source_overrides and startup.r_source.
+                                  [possible values: pixi, rig-project]
+      --no-r-source-overrides     Disable experimental directory-level R source
+                                  overrides
+
+                                  This only disables r_source_overrides. An R
+                                  source given by --r-home, --with-r-version,
+                                  --r-provider, ARF_R_HOME, ARF_R_VERSION or
+                                  ARF_R_PROVIDER still applies.
+
+                                  Config: [experimental].r_source_overrides
+      --ipc-bind <IPC_BIND>       Bind IPC socket to a specific path instead of
+                                  the default. On Unix, ensure the parent
+                                  directory is user-private (mode 0700) to avoid
+                                  a brief permission window before the socket is
+                                  restricted.
+
+                                  Unix: filesystem path (e.g. /tmp/my-arf.sock)
+                                  Windows: named pipe path (e.g.
+                                  \\.\pipe\my-arf)
+      --ipc-pid-file <IPC_PID_FILE>  Write server PID to a file (removed on
+                                  shutdown)
       --ipc-eval-allow-function <IPC_EVAL_ALLOW_FUNCTION>
-          Add an exact function target to the IPC evaluate allowlist. May be repeated; package-qualified targets use `package::function`
+                                  Add an exact function target to the IPC
+                                  evaluate allowlist. May be repeated;
+                                  package-qualified targets use
+                                  `package::function`.
+      --ipc-eval-unrestricted     Disable the IPC evaluate allowlist for this
+                                  server startup only.
+      --ipc-expose <EXPRESSION>   Expose a named list of R functions to IPC
+                                  clients.
 
-      --ipc-eval-unrestricted
-          Disable the IPC evaluate allowlist for this server startup only
+                                  Evaluate EXPRESSION after startup profiles; it
+                                  must return a named list of functions.
+                                  Exposure failures abort startup.
+      --quiet                     Suppress status messages on stderr (IPC path,
+                                  ready, shutdown)
+      --json                      Print session info as JSON to stdout when
+                                  ready
 
-      --ipc-expose <EXPRESSION>
-          Expose a named list of R functions to IPC clients.
-          
-          Evaluate EXPRESSION after startup profiles; it must return a named list of functions. Exposure failures abort startup.
+                                  Outputs a JSON object with pid, socket_path,
+                                  r_version, etc. Implies --quiet (suppresses
+                                  status messages on stderr). Pretty-printed
+                                  when stdout is a terminal, compact when piped.
+      --log-file <LOG_FILE>       Redirect log output to a file instead of
+                                  stderr
+      --vanilla                   Start R in vanilla mode (no init files, no
+                                  save/restore)
+      --no-environ                [R] Don't read the site and user environment
+                                  files
+      --no-site-file              [R] Don't read the site-wide Rprofile
+      --no-init-file              [R] Don't read the user's .Rprofile
+      --history-dir <HISTORY_DIR>  Custom history directory (overrides the
+                                  default location)
 
-      --quiet
-          Suppress status messages on stderr (IPC path, ready, shutdown)
+                                  R history is stored at `{dir}/r.db`. The
+                                  interactive console also stores shell history
+                                  at `{dir}/shell.db`.
 
-      --json
-          Print session info as JSON to stdout when ready
-          
-          Outputs a JSON object with pid, socket_path, r_version, etc. Implies --quiet (suppresses status messages on stderr). Pretty-printed when stdout is a terminal, compact when piped.
+                                  Env: ARF_HISTORY_DIR
 
-      --log-file <LOG_FILE>
-          Redirect log output to a file instead of stderr
+                                  Config: history.mode = { dir = "..." }
+      --no-history                Keep history only in memory for this session
+                                  (no history loaded or saved)
 
-      --vanilla
-          Start R in vanilla mode (no init files, no save/restore)
-
-      --no-environ
-          [R] Don't read the site and user environment files
-
-      --no-site-file
-          [R] Don't read the site-wide Rprofile
-
-      --no-init-file
-          [R] Don't read the user's .Rprofile
-
-      --history-dir <HISTORY_DIR>
-          Custom history directory (overrides the default location)
-          
-          R history is stored at `{dir}/r.db`. The interactive console also stores shell history at `{dir}/shell.db`.
-          
-          Config: history.mode = { dir = "..." }
-          
-          [env: ARF_HISTORY_DIR=]
-
-      --no-history
-          Keep history only in memory for this session (no history loaded or saved)
-          
-          Overrides config: history.mode = "volatile"
-
-  -h, --help
-          Print help (see a summary with '-h')
+                                  Overrides config: history.mode = "volatile"
+  -h, --help                      Print help
 
 Examples:
-  Start headless and evaluate R code:
+Start headless and evaluate R code:
     $ arf headless --ipc-eval-allow-function '+' --ipc-eval-allow-function 'Sys.time' &
     # (wait for the server to be ready)
     $ arf ipc eval '1 + 1'
 
-  CI usage with JSON output:
+CI usage with JSON output:
     $ arf headless --json | jq -r .socket_path
 
-  Run with logging to a file:
+Run with logging to a file:
     $ arf headless --log-file arf.log --ipc-pid-file arf.pid
 
-  Use a custom socket path:
+Use a custom socket path:
     $ arf headless --ipc-bind /tmp/my-arf.sock --ipc-pid-file arf.pid \
         --ipc-eval-allow-function 'Sys.time' &
     $ arf ipc eval --pid $(cat arf.pid) 'Sys.time()'
 
-  Shut down a headless session:
+Shut down a headless session:
     $ arf ipc shutdown

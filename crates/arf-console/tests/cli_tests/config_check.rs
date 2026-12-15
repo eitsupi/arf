@@ -110,7 +110,7 @@ fn test_empty_arf_config_fails_only_for_commands_that_consume_config() {
         assert!(
             String::from_utf8_lossy(&output.stderr)
                 .contains("configuration file path must not be empty"),
-            "expected empty-path clap error for {args:?}: {}",
+            "expected empty-path usage error for {args:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
         assert!(output.stdout.is_empty(), "unexpected stdout for {args:?}");

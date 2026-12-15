@@ -3,11 +3,10 @@
 use crate::app::explicit_r_source::{
     ExplicitRSource, ExplicitRSourceRequest, explicit_r_source_request,
 };
-use crate::cli::{Cli, Commands, ConfigAction, RCommand, RSourceArgs};
+use crate::cli::{Cli, Commands, ConfigAction, ConfigCheckArgs, RCommand, RSourceArgs};
 use crate::config::ConfigFileSource;
-use clap::parser::ValueSource;
-use clap::{ArgMatches, Command};
-use std::path::Path;
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
 
 pub(crate) fn effective_config_path(cli: &Cli) -> Option<&Path> {
     match &cli.command {
@@ -18,18 +17,86 @@ pub(crate) fn effective_config_path(cli: &Cli) -> Option<&Path> {
             RCommand::Resolve(args) => args.r_source.config.as_deref(),
         },
         Some(Commands::Config(args)) => match &args.action {
-            ConfigAction::Check { config } => config.as_deref(),
-            ConfigAction::Init { .. } => None,
+            ConfigAction::Check(ConfigCheckArgs { config }) => config.as_deref(),
+            ConfigAction::Init(_) => None,
         },
         Some(Commands::Completions(_) | Commands::Ipc(_)) => None,
     }
 }
 
-pub(crate) fn config_file_source(matches: &ArgMatches) -> ConfigFileSource {
-    match matches.value_source("config") {
-        Some(ValueSource::CommandLine) => ConfigFileSource::CommandLine,
-        Some(ValueSource::EnvVariable) => ConfigFileSource::Environment,
-        _ => ConfigFileSource::Default,
+/// The configuration path slot of the command that loads a configuration file.
+fn config_path_slot(cli: &mut Cli) -> Option<&mut Option<PathBuf>> {
+    match &mut cli.command {
+        None | Some(Commands::History(_)) => Some(&mut cli.r_source.config),
+        Some(Commands::Headless(args)) => Some(&mut args.r_source.config),
+        Some(Commands::R(args)) => match &mut args.command {
+            RCommand::Resolve(args) => Some(&mut args.r_source.config),
+        },
+        Some(Commands::Config(args)) => match &mut args.action {
+            ConfigAction::Check(ConfigCheckArgs { config }) => Some(config),
+            ConfigAction::Init(_) => None,
+        },
+        Some(Commands::Completions(_) | Commands::Ipc(_)) => None,
+    }
+}
+
+/// Fill the configuration path from `ARF_CONFIG` when the command line gave
+/// none, and report where the effective path came from.
+///
+/// Only commands that load a configuration file read the variable, so an
+/// unusable value cannot break `arf completions` or `arf ipc`.
+pub(crate) fn apply_config_environment(
+    cli: &mut Cli,
+    environment: Option<OsString>,
+) -> ConfigFileSource {
+    let Some(slot) = config_path_slot(cli) else {
+        return ConfigFileSource::Default;
+    };
+    if slot.is_some() {
+        return ConfigFileSource::CommandLine;
+    }
+    match environment {
+        Some(path) => {
+            *slot = Some(PathBuf::from(path));
+            ConfigFileSource::Environment
+        }
+        None => ConfigFileSource::Default,
+    }
+}
+
+/// The history directory slot of the command that uses one.
+fn history_dir_slot(cli: &mut Cli) -> Option<&mut Option<PathBuf>> {
+    match &mut cli.command {
+        None | Some(Commands::History(_)) => Some(&mut cli.history.history_dir),
+        Some(Commands::Headless(args)) => Some(&mut args.history.history_dir),
+        Some(
+            Commands::Completions(_) | Commands::Config(_) | Commands::Ipc(_) | Commands::R(_),
+        ) => None,
+    }
+}
+
+/// Fill the history directory from `ARF_HISTORY_DIR` when the command line
+/// gave none.
+///
+/// The value is taken as an `OsString`, so a path that is not valid Unicode
+/// is kept on every platform. Only commands that use a history directory read
+/// the variable, so an unusable value cannot break other commands.
+pub(crate) fn apply_history_dir_environment(cli: &mut Cli, environment: Option<OsString>) {
+    if let Some(slot) = history_dir_slot(cli)
+        && slot.is_none()
+    {
+        *slot = environment.map(PathBuf::from);
+    }
+}
+
+/// The history directory of the command that uses one.
+pub(crate) fn effective_history_dir(cli: &Cli) -> Option<&Path> {
+    match &cli.command {
+        None | Some(Commands::History(_)) => cli.history.history_dir.as_deref(),
+        Some(Commands::Headless(args)) => args.history.history_dir.as_deref(),
+        Some(
+            Commands::Completions(_) | Commands::Config(_) | Commands::Ipc(_) | Commands::R(_),
+        ) => None,
     }
 }
 
@@ -67,142 +134,229 @@ pub(crate) fn normalize_r_source_args(
     Ok(request)
 }
 
-pub(crate) fn validate_top_level_scope(command: &Command, matches: &ArgMatches) {
-    if matches.subcommand_name().is_none() {
-        return;
+/// Reject a top-level option given before a subcommand that does not use it.
+///
+/// Runs after a successful parse, so `argv` (without the program name) is
+/// known to be valid. It rescans `argv` only up to the first subcommand, and
+/// to the end only when an option was given before one. Values from the
+/// environment are not command-line words, so they are never rejected here.
+pub(crate) fn validate_top_level_scope(argv: &[OsString]) -> Result<(), ScopeError> {
+    let words: Vec<&OsStr> = argv.iter().map(OsString::as_os_str).collect();
+    let mut parser = usage_rs::Parser::new(Cli::command(), &words);
+    let mut before_subcommand = Vec::new();
+    let mut path: Vec<&'static usage_rs::Command<'static>> = Vec::new();
+    while let Some(Ok(event)) = parser.next_event() {
+        match event {
+            usage_rs::Event::Command(command) => {
+                if before_subcommand.is_empty() {
+                    return Ok(());
+                }
+                path.push(command);
+            }
+            usage_rs::Event::Flag { flag, .. } if path.is_empty() => {
+                // -e/-f with a subcommand has its own error in main.
+                if let Some(long) = flag
+                    .longs
+                    .first()
+                    .filter(|long| !matches!(**long, "eval" | "file"))
+                {
+                    before_subcommand.push(*long);
+                }
+            }
+            _ => {}
+        }
     }
 
-    let mut path = Vec::new();
-    let mut path_commands = Vec::new();
-    let mut current_command = command;
-    let mut current_matches = matches;
-
-    while let Some((subcommand_name, nested_matches)) = current_matches.subcommand() {
-        let subcommand = current_command
-            .find_subcommand(subcommand_name)
-            .expect("parsed subcommand must exist");
-        path.push(subcommand_name.to_owned());
-        path_commands.push(subcommand);
-        current_command = subcommand;
-        current_matches = nested_matches;
+    let names: Vec<&str> = path.iter().map(|command| command.name).collect();
+    for long in before_subcommand {
+        if is_history_option_allowed(&names, long) {
+            continue;
+        }
+        return Err(ScopeError {
+            long,
+            path: names.join(" "),
+            subcommand_accepts: path
+                .iter()
+                .any(|command| command.flags.iter().any(|flag| flag.longs.contains(&long))),
+        });
     }
+    Ok(())
+}
 
-    let subcommand_path = path.join(" ");
-    let final_subcommand = path_commands
-        .last()
-        .map(|subcommand| (*subcommand).clone())
-        .expect("parsed subcommand path must not be empty");
+/// A top-level option given before a subcommand that does not use it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ScopeError {
+    long: &'static str,
+    path: String,
+    subcommand_accepts: bool,
+}
 
-    for arg in command.get_arguments() {
-        let Some(long) = arg.get_long() else {
-            continue;
-        };
-
-        // These checks have deliberately custom errors below and must retain
-        // their existing wording and ordering.
-        if matches!(arg.get_id().as_str(), "eval" | "file")
-            || is_history_option_allowed(&path, long)
-        {
-            continue;
-        }
-
-        if matches.value_source(arg.get_id().as_str()) != Some(ValueSource::CommandLine) {
-            continue;
-        }
-
-        let mut subcommand_command = final_subcommand.clone();
-        subcommand_command.set_bin_name(format!("arf {subcommand_path}"));
-
-        if let Some(subcommand_arg) = path_commands.iter().rev().find_map(|subcommand| {
-            subcommand
-                .get_arguments()
-                .find(|subcommand_arg| subcommand_arg.get_long() == Some(long))
-        }) {
-            let value_names = if matches!(
-                subcommand_arg.get_action(),
-                clap::ArgAction::SetTrue | clap::ArgAction::SetFalse
-            ) {
-                String::new()
-            } else {
-                subcommand_arg
-                    .get_value_names()
-                    .map(|names| {
-                        names
-                            .iter()
-                            .map(|name| format!("<{}>", name.as_str()))
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    })
-                    .unwrap_or_default()
-            };
-            let corrected_form = if value_names.is_empty() {
-                format!("arf {subcommand_path} --{long}")
-            } else {
-                format!("arf {subcommand_path} --{long} {value_names}")
-            };
-
-            subcommand_command
-                .error(
-                    clap::error::ErrorKind::ArgumentConflict,
-                    format!(
-                        "'--{long}' was given before the '{subcommand_path}' subcommand, where it has no effect\n\n  tip: place it after the subcommand instead:\n       {corrected_form}"
-                    ),
-                )
-                .exit();
-        }
-
-        let console_form = format!("arf --{long}");
-        subcommand_command
-            .error(
-                clap::error::ErrorKind::ArgumentConflict,
-                format!(
-                    "'--{long}' is not used by the '{subcommand_path}' subcommand\n\n  tip: it applies to the interactive console, which takes no subcommand:\n       {console_form}"
-                ),
-            )
-            .exit();
+impl ScopeError {
+    /// The subcommand path the option was given before.
+    pub(crate) fn path(&self) -> &str {
+        &self.path
     }
 }
 
-fn is_history_option_allowed(path: &[String], long: &str) -> bool {
+impl std::fmt::Display for ScopeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            long,
+            path,
+            subcommand_accepts,
+        } = self;
+        if *subcommand_accepts {
+            write!(
+                f,
+                "'--{long}' was given before the '{path}' subcommand, where it has no effect\n\n  tip: place it after the subcommand instead:\n       arf {path} --{long}"
+            )
+        } else {
+            write!(
+                f,
+                "'--{long}' is not used by the '{path}' subcommand\n\n  tip: it applies to the interactive console, which takes no subcommand:\n       arf --{long}"
+            )
+        }
+    }
+}
+
+fn is_history_option_allowed(path: &[&str], long: &str) -> bool {
     // History subcommands opt in only to options they consume; `--no-history` remains session-only.
     matches!(long, "config" | "history-dir")
         && path.len() == 2
         && path[0] == "history"
-        && matches!(path[1].as_str(), "import" | "export" | "schema" | "migrate")
+        && matches!(path[1], "import" | "export" | "schema" | "migrate")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::cli::Cli;
-    use clap::CommandFactory;
+
+    fn parse(argv: &[&str]) -> Cli {
+        let words: Vec<&OsStr> = argv.iter().map(OsStr::new).collect();
+        Cli::try_parse_from(&words).unwrap()
+    }
+
+    fn scope(argv: &[&str]) -> Result<(), ScopeError> {
+        let words: Vec<OsString> = argv.iter().skip(1).map(OsString::from).collect();
+        validate_top_level_scope(&words)
+    }
 
     #[test]
-    fn config_file_source_uses_clap_value_source() {
-        let mut env = crate::test_utils::lock_env();
-        env.unset("ARF_CONFIG");
-        env.unset("ARF_R_HOME");
-        env.unset("ARF_R_VERSION");
-
-        let default_matches = Cli::command().try_get_matches_from(["arf"]).unwrap();
+    fn config_environment_is_applied_only_without_a_command_line_path() {
+        let mut cli = parse(&["arf"]);
         assert_eq!(
-            config_file_source(&default_matches),
+            apply_config_environment(&mut cli, None),
             ConfigFileSource::Default
         );
+        assert_eq!(cli.r_source.config, None);
 
-        env.set("ARF_CONFIG", "/same/config.toml");
-        let environment_matches = Cli::command().try_get_matches_from(["arf"]).unwrap();
+        let mut cli = parse(&["arf"]);
         assert_eq!(
-            config_file_source(&environment_matches),
+            apply_config_environment(&mut cli, Some("/same/config.toml".into())),
             ConfigFileSource::Environment
         );
+        assert_eq!(cli.r_source.config, Some("/same/config.toml".into()));
 
-        let cli_matches = Cli::command()
-            .try_get_matches_from(["arf", "--config", "/same/config.toml"])
-            .unwrap();
+        let mut cli = parse(&["arf", "--config", "/same/config.toml"]);
         assert_eq!(
-            config_file_source(&cli_matches),
+            apply_config_environment(&mut cli, Some("/env/config.toml".into())),
             ConfigFileSource::CommandLine
         );
+        assert_eq!(cli.r_source.config, Some("/same/config.toml".into()));
+
+        let mut cli = parse(&["arf", "ipc", "list"]);
+        assert_eq!(
+            apply_config_environment(&mut cli, Some("".into())),
+            ConfigFileSource::Default
+        );
+        assert_eq!(cli.r_source.config, None);
+    }
+
+    #[test]
+    fn history_dir_environment_is_applied_only_without_a_command_line_path() {
+        let mut cli = parse(&["arf"]);
+        apply_history_dir_environment(&mut cli, Some("/env/history".into()));
+        assert_eq!(effective_history_dir(&cli), Some(Path::new("/env/history")));
+
+        let mut cli = parse(&["arf", "headless"]);
+        apply_history_dir_environment(&mut cli, Some("/env/history".into()));
+        assert_eq!(effective_history_dir(&cli), Some(Path::new("/env/history")));
+
+        let mut cli = parse(&["arf", "headless", "--history-dir", "/cli/history"]);
+        apply_history_dir_environment(&mut cli, Some("/env/history".into()));
+        assert_eq!(effective_history_dir(&cli), Some(Path::new("/cli/history")));
+
+        let mut cli = parse(&["arf", "history", "schema"]);
+        apply_history_dir_environment(&mut cli, None);
+        assert_eq!(effective_history_dir(&cli), None);
+
+        let mut cli = parse(&["arf", "completions", "fish"]);
+        apply_history_dir_environment(&mut cli, Some("".into()));
+        assert_eq!(cli.history.history_dir, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn history_dir_environment_preserves_non_utf8_path() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let path = OsString::from_vec(b"/tmp/history-\xff".to_vec());
+        let mut cli = parse(&["arf", "history", "schema"]);
+        apply_history_dir_environment(&mut cli, Some(path.clone()));
+        assert_eq!(effective_history_dir(&cli), Some(Path::new(&path)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn history_dir_environment_preserves_unpaired_surrogate() {
+        use std::os::windows::ffi::OsStringExt;
+
+        // Unlike a command-line value, an environment value reaches arf as an
+        // `OsString`, so a path with an unpaired surrogate is kept.
+        let path = OsString::from_wide(&[b'C' as u16, b':' as u16, 0xD800]);
+        let mut cli = parse(&["arf", "history", "schema"]);
+        apply_history_dir_environment(&mut cli, Some(path.clone()));
+        assert_eq!(effective_history_dir(&cli), Some(Path::new(&path)));
+    }
+
+    #[test]
+    fn options_after_the_subcommand_are_not_scanned() {
+        let argv = ["arf", "headless", "--quiet", "--config", "x"];
+        assert_eq!(scope(&argv), Ok(()));
+    }
+
+    #[test]
+    fn misplaced_options_name_the_canonical_long_and_the_subcommand() {
+        let argv = ["arf", "--silent", "ipc", "r-help", "search"];
+        let error = scope(&argv).unwrap_err();
+        assert_eq!(error.path(), "ipc r-help search");
+        assert!(error.to_string().starts_with("'--quiet' is not used by"));
+
+        let argv = ["arf", "-q", "headless"];
+        let error = scope(&argv).unwrap_err();
+        assert!(error.to_string().contains("arf headless --quiet"));
+    }
+
+    #[test]
+    fn history_commands_accept_their_top_level_options() {
+        for action in ["import", "export", "schema", "migrate"] {
+            let mut argv = vec![
+                "arf",
+                "--config",
+                "c",
+                "--history-dir",
+                "h",
+                "history",
+                action,
+            ];
+            if action == "import" {
+                argv.extend(["--from", "r"]);
+            }
+            if action == "export" {
+                argv.extend(["--file", "out.db"]);
+            }
+            assert_eq!(scope(&argv), Ok(()), "{argv:?}");
+        }
     }
 }

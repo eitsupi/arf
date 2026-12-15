@@ -32,13 +32,21 @@ impl RProvider {
     }
 }
 
-impl clap::ValueEnum for RProvider {
-    fn value_variants<'a>() -> &'a [Self] {
-        &[Self::Pixi, Self::RigProject]
-    }
+impl RProvider {
+    pub(crate) const ALL: [Self; 2] = [Self::Pixi, Self::RigProject];
 
-    fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {
-        Some(clap::builder::PossibleValue::new(self.as_str()))
+    fn from_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|provider| provider.as_str() == name)
+    }
+}
+
+impl usage_rs::spec::ValueEnum for RProvider {
+    const CHOICES: &'static [&'static str] = &["pixi", "rig-project"];
+
+    fn from_choice(value: &str) -> Option<Self> {
+        Self::from_name(value)
     }
 }
 
@@ -114,7 +122,7 @@ pub(crate) fn explicit_r_source_request(
         + usize::from(cli_version.is_some())
         + usize::from(cli_provider.is_some());
     if cli_count > 1 {
-        // clap rejects this combination as well; retain the invariant for
+        // The parser rejects this combination as well; retain the invariant for
         // callers that construct the normalized request directly.
         return Err(if cli_provider.is_none() {
             ExplicitRSourceError::ConflictingCli
@@ -155,8 +163,8 @@ pub(crate) fn explicit_r_source_request(
         let provider = provider
             .to_str()
             .ok_or(ExplicitRSourceError::InvalidProviderEnvironment)?;
-        let provider = <RProvider as clap::ValueEnum>::from_str(provider, false)
-            .map_err(|_| ExplicitRSourceError::InvalidProviderEnvironment)?;
+        let provider = RProvider::from_name(provider)
+            .ok_or(ExplicitRSourceError::InvalidProviderEnvironment)?;
         return Ok(Some(ExplicitRSourceRequest {
             source: ExplicitRSource::Provider(provider),
             origin: RSourceOrigin::Environment,

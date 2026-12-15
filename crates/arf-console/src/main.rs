@@ -38,7 +38,8 @@ use app::config_load::{
 };
 use app::headless::run_headless;
 use app::option_scope::{
-    config_file_source, effective_config_path, normalize_r_source_args, validate_top_level_scope,
+    apply_config_environment, apply_history_dir_environment, effective_config_path,
+    effective_history_dir, normalize_r_source_args, validate_top_level_scope,
 };
 #[cfg(windows)]
 use app::r_profiles::source_r_profiles;
@@ -49,7 +50,6 @@ use app::startup_env::capture_startup_env;
 pub(crate) use app::startup_env::{
     STARTUP_ENV_CARRIER, capture_runtime_r_home, startup_env_carrier, startup_env_value,
 };
-use clap::{CommandFactory, FromArgMatches};
 use cli::{Cli, Commands, RArgsBuilder, RCommand};
 use config::{ConfigFileInfo, ReprexMode, ensure_directories};
 use logging::init_logger;
@@ -84,10 +84,18 @@ fn run() -> Result<()> {
     // Parse command-line arguments first, then initialize the logger exactly
     // once based on the parsed command. This avoids the fragile pre-parse
     // detection that could miss global options before the subcommand.
-    let mut command = Cli::command();
-    let matches = command.clone().get_matches();
-    validate_top_level_scope(&command, &matches);
-    let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    // `parse` also answers shell completion requests here, before anything
+    // is initialized, and exits.
+    let mut cli = Cli::parse();
+    if cli.command.is_some()
+        && let Err(error) =
+            validate_top_level_scope(&std::env::args_os().skip(1).collect::<Vec<_>>())
+    {
+        let path = error.path().to_owned();
+        cli::exit_usage_error(error, &path);
+    }
+    let config_file_source = apply_config_environment(&mut cli, std::env::var_os("ARF_CONFIG"));
+    apply_history_dir_environment(&mut cli, std::env::var_os("ARF_HISTORY_DIR"));
     let explicit_r_source = match &mut cli.command {
         None => normalize_r_source_args(&mut cli.r_source),
         Some(Commands::Headless(args)) => normalize_r_source_args(&mut args.r_source),
@@ -102,18 +110,15 @@ fn run() -> Result<()> {
             | Commands::Ipc(_),
         ) => Ok(None),
     }
-    .unwrap_or_else(|error| {
-        command
-            .error(clap::error::ErrorKind::ValueValidation, error.to_string())
-            .exit()
-    });
+    .unwrap_or_else(|error| cli::exit_usage_error(error, ""));
     if effective_config_path(&cli).is_some_and(|path| path.as_os_str().is_empty()) {
-        command
-            .error(
-                clap::error::ErrorKind::ValueValidation,
-                "configuration file path must not be empty",
-            )
-            .exit();
+        cli::exit_usage_error("configuration file path must not be empty", "");
+    }
+    if effective_history_dir(&cli).is_some_and(|path| path.as_os_str().is_empty()) {
+        cli::exit_usage_error(
+            "a value is required for '--history-dir' but none was supplied",
+            "",
+        );
     }
     if let Some(path) = cli.ipc_pid_file.as_deref() {
         // Resolve this before R initialization: profiles may change cwd, but
@@ -152,8 +157,8 @@ fn run() -> Result<()> {
     arf_libr::set_r_auto_discovery_disabled(no_r_auto_discovery);
 
     // Reject combinations of -f/--file or -e/--eval with a subcommand.
-    // clap cannot enforce this via conflicts_with because subcommand fields are
-    // not referenceable as argument IDs in the derive API.
+    // A relation cannot name a subcommand, and the history subcommands accept
+    // other top-level options, so this is checked after parsing.
     if (cli.eval.is_some() || cli.file.is_some()) && cli.command.is_some() {
         let flag = if cli.eval.is_some() {
             "--eval"
@@ -169,23 +174,19 @@ fn run() -> Result<()> {
             Some(Commands::R(_)) => "r",
             None => unreachable!(),
         };
-        Cli::command()
-            .error(
-                clap::error::ErrorKind::ArgumentConflict,
-                format!("the argument '{flag}' cannot be used with subcommand '{subcommand}'"),
-            )
-            .exit();
+        cli::exit_usage_error(
+            format!("the argument '{flag}' cannot be used with subcommand '{subcommand}'"),
+            "",
+        );
     }
 
     if cli.ipc_expose.is_some()
         && (cli.eval.is_some() || cli.script_file().is_some() || cli.command.is_some())
     {
-        Cli::command()
-            .error(
-                clap::error::ErrorKind::ArgumentConflict,
-                "--ipc-expose is an interactive startup option; use 'arf headless --ipc-expose' for headless mode",
-            )
-            .exit();
+        cli::exit_usage_error(
+            "--ipc-expose is an interactive startup option; use 'arf headless --ipc-expose' for headless mode",
+            "",
+        );
     }
 
     if cli.command.is_none()
@@ -199,12 +200,7 @@ fn run() -> Result<()> {
         } else {
             "--ipc-expose"
         };
-        Cli::command()
-            .error(
-                clap::error::ErrorKind::MissingRequiredArgument,
-                format!("the argument '{flag}' requires '--with-ipc'"),
-            )
-            .exit();
+        cli::exit_usage_error(format!("the argument '{flag}' requires '--with-ipc'"), "");
     }
 
     // Extract log_file from headless command (if applicable) and initialize
@@ -311,7 +307,7 @@ fn run() -> Result<()> {
     let config_file_info = ConfigFileInfo {
         path: config_report.config_path,
         status: config_report.status,
-        source: config_file_source(&matches),
+        source: config_file_source,
     };
     let config_diagnostics = config_report.diagnostics;
     log::debug!("Loaded config: {:?}", config);
