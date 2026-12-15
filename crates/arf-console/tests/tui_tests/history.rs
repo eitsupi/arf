@@ -200,3 +200,87 @@ fn history_recall_keeps_bracket_pair_backspace_state_in_sync() -> Result<()> {
         },
     )
 }
+
+#[test]
+fn history_hint_before_auto_matched_closers_accepts_without_duplicates() -> Result<()> {
+    run_case(
+        "history-hint-before-closers",
+        &["--no-completion"],
+        |terminal| {
+            let command = r#"hint_v <- get0("hint_v", ifnotfound = 0) + sum(c(1, 2), 3); hint_v"#;
+            terminal.submit(command, r#"[1] 6"#, PROMPT)?;
+            terminal.write(r#"hint_v <- get0("hint_v", ifnotfound = 0) + sum(c(1"#)?;
+            terminal.wait_for("hint shown before the auto-matched closers", |_, line| {
+                line.trim_end() == format!("ARF> {command}")
+            })?;
+            terminal.key("Right")?;
+            terminal.key("Enter")?;
+            terminal.wait_for_prompt(Some(r#"[1] 12"#), PROMPT)?;
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn keys_after_accepting_a_hint_before_closers_in_the_same_batch() -> Result<()> {
+    run_case(
+        "history-hint-before-closers-same-batch",
+        &["--no-completion"],
+        |terminal| {
+            let command =
+                r#"hint_b <- get0("hint_b", ifnotfound = 0) + sum(c(10, 20), 30); hint_b + 00"#;
+            terminal.submit(command, r#"[1] 60"#, PROMPT)?;
+            terminal.write(r#"hint_b <- get0("hint_b", ifnotfound = 0) + sum(c(10"#)?;
+            terminal.wait_for("hint shown before the auto-matched closers", |_, line| {
+                line.trim_end() == format!("{PROMPT} {command}")
+            })?;
+            // Accept the whole hint with Ctrl+E, then move back one word and
+            // type, all in one input batch: the word move must start from the
+            // accepted text, not from the buffer before the hint.
+            terminal.keys(&["Ctrl+e", "Ctrl+Left", "9"])?;
+            terminal.wait_for("digit typed before the last number", |_, line| {
+                line.trim_end().ends_with(r#"hint_b + 900"#)
+            })?;
+            terminal.key("Enter")?;
+            terminal.wait_for_prompt(Some(r#"[1] 1020"#), PROMPT)?;
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn word_by_word_hint_acceptance_keeps_nested_closers_once() -> Result<()> {
+    run_case(
+        "history-hint-word-acceptance",
+        &["--no-completion"],
+        |terminal| {
+            let command =
+                r#"hint_w <- get0("hint_w", ifnotfound = 0) + 1; paste(c("x)", "y"), hint_w)"#;
+            let prefix = r#"hint_w <- get0("hint_w", ifnotfound = 0) + 1; paste(c("#;
+            terminal.submit(command, r#"[1] "x) 1" "y 1""#, PROMPT)?;
+            terminal.write(prefix)?;
+            terminal.wait_for("hint shown before the auto-matched closers", |_, line| {
+                line.trim_end() == format!("{PROMPT} {command}")
+            })?;
+            // Each step accepts one token of the hint and leaves the cursor
+            // after it, with the hint still standing in for the closers.
+            let column = |accepted: &str| PROMPT.len() + 1 + prefix.len() + accepted.len();
+            for (key, accepted) in [
+                ("Ctrl+Right", r#""x)""#),
+                ("Alt+f", r#""x)","#),
+                ("Ctrl+Right", r#""x)", "y""#),
+                ("Alt+f", r#""x)", "y")"#),
+            ] {
+                terminal.key(key)?;
+                terminal.wait_for(&format!("{key} accepts up to {accepted}"), |state, line| {
+                    line.trim_end() == format!("{PROMPT} {command}")
+                        && usize::from(state.cursor.x) == column(accepted)
+                })?;
+            }
+            // Submitting now runs the accepted tokens with a single closer
+            // left after the cursor.
+            terminal.key("Enter")?;
+            terminal.wait_for_prompt(Some(r#"[1] "x)" "y""#), PROMPT)
+        },
+    )
+}

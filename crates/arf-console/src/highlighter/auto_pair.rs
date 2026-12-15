@@ -246,6 +246,157 @@ fn is_r_raw_string_prefix(buffer: &str, insertion_point: usize) -> bool {
     !context.in_single && !context.in_double && !context.in_backtick && !context.in_comment
 }
 
+/// A delimiter that is open at some point of R source.
+#[derive(Clone, Copy)]
+enum OpenDelimiter {
+    Bracket(char),
+    Quote(char),
+    RawString(RawStringContext),
+}
+
+impl OpenDelimiter {
+    /// The character typed to close it, if a single character does.
+    fn closer(self) -> Option<char> {
+        match self {
+            Self::Bracket(close) => Some(close),
+            Self::Quote(quote) => Some(quote),
+            Self::RawString(_) => None,
+        }
+    }
+}
+
+/// For each character of `closers`, the byte offset in `candidate` of the
+/// character that closes it when `candidate` is inserted at `cursor`.
+///
+/// `closers` must close the innermost delimiters open at the cursor, in order.
+/// The candidate is read as R source continuing `line[..cursor]`, so brackets
+/// and quotes inside its strings, comments and special operators such as
+/// `%in%` close nothing. Returns `None` whenever that reading is uncertain: at
+/// the cursor inside a comment, a raw string or a special operator, when a
+/// closer does not match its delimiter, when the candidate closes a bracket
+/// with the wrong character or leaves a special operator unterminated, or when
+/// it leaves a delimiter open.
+pub(super) fn hint_closer_offsets(
+    line: &str,
+    cursor: usize,
+    candidate: &str,
+    closers: &str,
+) -> Option<Vec<usize>> {
+    let source = format!("{}{candidate}", line.get(..cursor)?);
+    let mut stack: Vec<OpenDelimiter> = Vec::new();
+    let mut in_comment = false;
+    let mut escaped = false;
+    // The stack depths at which the delimiters closed by `closers` start and
+    // end, known once the scan reaches the cursor.
+    let mut tracked = None;
+    let mut offsets = Vec::new();
+    let mut index = 0;
+
+    loop {
+        if tracked.is_none() {
+            if index > cursor {
+                // A token straddles the cursor.
+                return None;
+            }
+            if index == cursor {
+                if in_comment || escaped {
+                    return None;
+                }
+                let count = closers.chars().count();
+                let start = stack.len().checked_sub(count)?;
+                let expected = stack[start..].iter().rev().map(|open| open.closer());
+                if !expected.eq(closers.chars().map(Some)) {
+                    return None;
+                }
+                if count == 0 {
+                    return Some(offsets);
+                }
+                tracked = Some((start, stack.len()));
+            }
+        }
+        let ch = source[index..].chars().next()?;
+        let ch_len = ch.len_utf8();
+
+        if in_comment {
+            in_comment = ch != '\n';
+            index += ch_len;
+            continue;
+        }
+        if escaped {
+            escaped = false;
+            index += ch_len;
+            continue;
+        }
+
+        let closed = match stack.last().copied() {
+            Some(OpenDelimiter::RawString(raw)) => {
+                if ch == raw.close && raw_string_ends_at(&source[index..], raw) {
+                    index += ch_len + raw.dashes + raw.quote.len_utf8();
+                    stack.pop();
+                } else {
+                    index += ch_len;
+                }
+                continue;
+            }
+            Some(OpenDelimiter::Quote(quote)) => {
+                if ch == '\\' {
+                    escaped = true;
+                }
+                ch == quote
+            }
+            top => {
+                if matches!(ch, 'r' | 'R')
+                    && raw_string_boundary(&source, index)
+                    && let Some((raw, consumed)) = parse_raw_string_start(&source[index..])
+                {
+                    stack.push(OpenDelimiter::RawString(raw));
+                    index += consumed;
+                    continue;
+                }
+                if ch == '%' {
+                    // A special operator such as `%in%` or `%)%` ends at the
+                    // next `%` on its line; what it contains closes nothing.
+                    let rest = &source[index + 1..];
+                    let length = rest.find(['%', '\n'])?;
+                    if !rest[length..].starts_with('%') {
+                        return None;
+                    }
+                    index += 1 + length + 1;
+                    continue;
+                }
+                match ch {
+                    '#' => in_comment = true,
+                    '\'' | '"' | '`' => stack.push(OpenDelimiter::Quote(ch)),
+                    '(' => stack.push(OpenDelimiter::Bracket(')')),
+                    '[' => stack.push(OpenDelimiter::Bracket(']')),
+                    '{' => stack.push(OpenDelimiter::Bracket('}')),
+                    ')' | ']' | '}' if top.and_then(OpenDelimiter::closer) != Some(ch) => {
+                        return None;
+                    }
+                    _ => {}
+                }
+                matches!(ch, ')' | ']' | '}')
+            }
+        };
+
+        if closed {
+            stack.pop();
+            if let Some((start, end)) = tracked.as_mut()
+                && stack.len() < *end
+            {
+                // Only a closer for a delimiter open at the cursor counts;
+                // later ones close what the hint opened itself.
+                *end = stack.len();
+                offsets.push(index - cursor);
+                if stack.len() == *start {
+                    return Some(offsets);
+                }
+            }
+        }
+        index += ch_len;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,5 +532,124 @@ mod tests {
         for pair in [('(', ')'), ('[', ']'), ('{', '}')] {
             assert!(should_open_auto_pair("text", 4, pair, None));
         }
+    }
+
+    /// Split `buffer` at `|`, which marks the cursor; the rest is the closers.
+    fn closer_offsets(buffer: &str, candidate: &str) -> Option<Vec<usize>> {
+        let cursor = buffer.find('|').unwrap();
+        let line = buffer.replacen('|', "", 1);
+        hint_closer_offsets(&line, cursor, candidate, &line[cursor..])
+    }
+
+    #[test]
+    fn hint_closes_the_auto_pair_closers_in_order() {
+        assert_eq!(closer_offsets("f(gs|)", "ub(x))"), Some(vec![5]));
+        assert_eq!(closer_offsets("list(c(1|))", ", 2), 3)"), Some(vec![3, 7]));
+        assert_eq!(closer_offsets(r#"x[[|]]"#, r#""a"]]"#), Some(vec![3, 4]));
+        assert_eq!(
+            closer_offsets(
+                r#"{|}"#,
+                r#"
+  x
+}"#
+            ),
+            Some(vec![5])
+        );
+        assert_eq!(
+            closer_offsets(
+                r#"f(
+  g(|))"#,
+                r#"1), 2)"#
+            ),
+            Some(vec![1, 5])
+        );
+    }
+
+    #[test]
+    fn hint_closers_in_strings_and_comments_close_nothing() {
+        assert_eq!(
+            closer_offsets("paste(|)", r#""(", ")", x)"#),
+            Some(vec![11])
+        );
+        assert_eq!(
+            closer_offsets(
+                r#"f(|)"#,
+                r#"x # )
+)"#
+            ),
+            Some(vec![6])
+        );
+        assert_eq!(closer_offsets("f(|)", "x # )"), None);
+        assert_eq!(closer_offsets("f(|)", r#"r"(x))", y)"#), Some(vec![10]));
+        assert_eq!(closer_offsets("f(|)", r#"r"-[)]-")"#), Some(vec![8]));
+        assert_eq!(closer_offsets("f(|)", r#"'a\')', 1)"#), Some(vec![9]));
+    }
+
+    #[test]
+    fn hint_closes_quotes_open_at_the_cursor() {
+        assert_eq!(
+            closer_offsets(r#"paste("ab|")"#, r#"c", x)"#),
+            Some(vec![1, 5])
+        );
+        assert_eq!(
+            closer_offsets(r#"f("a|")"#, r#"\"b", 1)"#),
+            Some(vec![3, 7])
+        );
+        assert_eq!(closer_offsets("`my var|`", "`"), Some(vec![0]));
+        assert_eq!(closer_offsets("`my var|`", "s`"), Some(vec![1]));
+        assert_eq!(closer_offsets("f('it|')", r#"s"', 2)"#), Some(vec![2, 6]));
+    }
+
+    #[test]
+    fn hint_records_only_the_closers_after_the_cursor() {
+        // The bracket opened by `h(` closes before the outer closer.
+        assert_eq!(
+            closer_offsets(r#"f(g(|))"#, r#"1), h(2))"#),
+            Some(vec![1, 8])
+        );
+        assert_eq!(
+            closer_offsets(r#"f(g(|))"#, r#"1), h(i(2), 3))"#),
+            Some(vec![1, 14])
+        );
+    }
+
+    #[test]
+    fn hint_closers_in_special_operators_close_nothing() {
+        assert_eq!(closer_offsets(r#"f(|)"#, r#"x %)% y)"#), Some(vec![7]));
+        assert_eq!(closer_offsets(r#"f(|)"#, r#"5 %% 2)"#), Some(vec![6]));
+        assert_eq!(closer_offsets(r#"f(x %in|)"#, r#"% y)"#), None);
+        assert_eq!(closer_offsets(r#"f(|)"#, r#"x %) y"#), None);
+        assert_eq!(
+            closer_offsets(
+                r#"f(|)"#,
+                r#"x %)
+)"#
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn hint_offsets_are_byte_offsets() {
+        assert_eq!(closer_offsets(r#"f(|)"#, r#""あ")"#), Some(vec![5]));
+        assert_eq!(closer_offsets(r#"f("é|")"#, r#"à")"#), Some(vec![2, 3]));
+    }
+
+    #[test]
+    fn hint_is_refused_when_closing_is_uncertain() {
+        // The hint leaves a delimiter open.
+        assert_eq!(closer_offsets("f(|)", "g(x"), None);
+        assert_eq!(closer_offsets("f(g(|))", "x)"), None);
+        assert_eq!(closer_offsets("f(|)", r#""x"#), None);
+        // The hint closes a bracket with the wrong character.
+        assert_eq!(closer_offsets("f(|)", "x]"), None);
+        // The closers do not close what is open at the cursor.
+        assert_eq!(closer_offsets("f(|]", "x]"), None);
+        assert_eq!(closer_offsets("x)|)", ")"), None);
+        // The cursor is inside a comment or a raw string.
+        assert_eq!(closer_offsets("# f(|)", "x)"), None);
+        assert_eq!(closer_offsets(r#"r"(a|)""#, r#"b)""#), None);
+        // A backslash at the cursor escapes the first character of the hint.
+        assert_eq!(closer_offsets(r#"f("a\|")"#, r#""", 1)"#), None);
     }
 }

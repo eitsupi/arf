@@ -44,9 +44,17 @@ impl EditorState {
         self.buffer_len == 0
     }
 
-    /// Check if cursor is at the end of the buffer.
-    pub fn cursor_at_end(&self) -> bool {
-        self.cursor_pos == self.buffer_len
+    /// Whether accepting a history hint could change the buffer.
+    ///
+    /// A hint needs a non-empty buffer (the hinter requires at least one
+    /// character) and is accepted only with the cursor at the end or followed
+    /// by nothing but auto-pair closers, which the hint then stands in for.
+    fn hint_may_apply(&self) -> bool {
+        const AUTO_PAIR_CLOSERS: [char; 6] = [')', ']', '}', '\'', '"', '`'];
+        self.buffer_len > 0
+            && self.buffer[self.char_to_byte_pos(self.cursor_pos)..]
+                .chars()
+                .all(|ch| AUTO_PAIR_CLOSERS.contains(&ch))
     }
 
     /// Convert a character position to a byte position in the buffer.
@@ -88,10 +96,11 @@ impl EditorState {
                 //
                 // However, HistoryHintComplete only succeeds when:
                 // 1. A hint is visible (we can't know this)
-                // 2. Cursor is at the end of the buffer (we CAN check this)
+                // 2. Only auto-pair closers, if anything, follow the cursor
+                //    (we CAN check this)
                 //
-                // If cursor is not at end, HistoryHintComplete will fail and
-                // fall through to subsequent events (like Right), which we can track.
+                // Otherwise HistoryHintComplete fails and falls through to
+                // subsequent events (like Right), which we can track.
                 // A preceding MenuLeft/MenuRight may instead be consumed by an
                 // active menu, so cursor movement after it is ambiguous. Mark the
                 // shadow state uncertain; CombinedHighlighter will resync it from
@@ -114,13 +123,7 @@ impl EditorState {
                         e,
                         ReedlineEvent::HistoryHintComplete | ReedlineEvent::HistoryHintWordComplete
                     ) {
-                        // Only mark uncertain if hint completion could succeed:
-                        // 1. Cursor must be at buffer end
-                        // 2. Buffer must be non-empty (hinter requires min_chars >= 1)
-                        //
-                        // If buffer is empty, no hint can be shown, so HistoryHintComplete
-                        // will definitely fail.
-                        if self.cursor_at_end() && self.buffer_len > 0 {
+                        if self.hint_may_apply() {
                             self.uncertain = true;
                             return;
                         }
@@ -172,6 +175,11 @@ impl EditorState {
             event if replaces_buffer_from_history(event) => {
                 // History navigation - we can't know the new buffer state.
                 // Mark as uncertain since the buffer content will change.
+                self.uncertain = true;
+            }
+            ReedlineEvent::HistoryHintComplete | ReedlineEvent::HistoryHintWordComplete
+                if self.hint_may_apply() =>
+            {
                 self.uncertain = true;
             }
             // Menu events, etc. don't change buffer state

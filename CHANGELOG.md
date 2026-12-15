@@ -5,6 +5,7 @@
 ### Added
 
 - `PageUp` and `PageDown` now page through the completion menu. Outside a menu, `PageUp` jumps to the oldest history entry matching what you typed, and `PageDown` returns to the line you were typing.
+- History suggestions now also appear when the cursor is just before brackets or quotes inserted by `auto_match`, such as inside `f()`. Accepting one does not double the closers.
 
 ### Changed
 

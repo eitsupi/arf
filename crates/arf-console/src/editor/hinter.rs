@@ -174,6 +174,13 @@ impl Hinter for RLanguageHinter {
         // Use tree-sitter to get the first R token
         get_first_r_token(&self.current_hint)
     }
+
+    /// History hints continue the typed prefix, so reedline may hand over
+    /// only the text before the cursor and show the hint in place of the
+    /// auto-pair closers after it.
+    fn continues_text_before_cursor(&self) -> bool {
+        true
+    }
 }
 
 impl RLanguageHinter {
@@ -200,6 +207,11 @@ impl RLanguageHinter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_hints_continue_the_text_before_the_cursor() {
+        assert!(RLanguageHinter::new().continues_text_before_cursor());
+    }
 
     #[test]
     fn test_get_first_r_token_pipe_operator() {
