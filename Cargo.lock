@@ -115,7 +115,7 @@ dependencies = [
 
 [[package]]
 name = "arf-console"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "arf-harp",
@@ -159,7 +159,7 @@ dependencies = [
 
 [[package]]
 name = "arf-harp"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "arf-libr",
  "insta",
@@ -178,7 +178,7 @@ dependencies = [
 
 [[package]]
 name = "arf-libr"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "encoding_rs",
  "exec",
@@ -1707,7 +1707,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "r-vignette-to-md"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "htmd",
 ]
