@@ -2,24 +2,26 @@
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-19
+
 ### Added
 
-- `PageUp` and `PageDown` now page through the completion menu. Outside a menu, `PageUp` jumps to the oldest history entry matching what you typed, and `PageDown` returns to the line you were typing.
-- History suggestions now also appear when the cursor is just before brackets or quotes inserted by `auto_match`, such as inside `f()`. Accepting one does not double the closers.
+- `PageUp` and `PageDown` now page through the completion menu. Outside a menu, `PageUp` jumps to the oldest history entry matching what you typed, and `PageDown` returns to the line you were typing (#566).
+- History suggestions now also appear when the cursor is just before brackets or quotes inserted by `auto_match`, such as inside `f()`. Accepting one does not double the closers (#568).
 
 ### Changed
 
-- Shell completion scripts from `arf completions <shell>` now get candidates from the installed arf, such as the R versions rig has installed for `--with-r-version`. Regenerate scripts created by earlier versions.
-- `arf --help` and subcommand help pages now use a new layout.
-- On Windows, command-line paths containing an unpaired surrogate are now rejected. Use the matching environment variable (`ARF_CONFIG`, `ARF_R_HOME` or `ARF_HISTORY_DIR`) instead.
+- Shell completion scripts from `arf completions <shell>` now get candidates from the installed arf, such as the R versions rig has installed for `--with-r-version`. Regenerate scripts created by earlier versions (#564).
+- `arf --help` and subcommand help pages now use a new layout (#564).
+- On Windows, command-line paths containing an unpaired surrogate are now rejected. Use the matching environment variable (`ARF_CONFIG`, `ARF_R_HOME` or `ARF_HISTORY_DIR`) instead (#564).
 
 ### Fixed
 
-- fish completion now works with fish 4, including after `--r-home` and `--r-provider`.
-- Shell completion no longer offers hidden options.
-- An empty `ARF_HISTORY_DIR` no longer breaks commands that do not use history, such as `arf completions` and `arf ipc`.
-- `--history-dir` and `ARF_HISTORY_DIR` now accept paths that are not valid UTF-8, as `--config` and `--r-home` already do.
-- Commands typed ahead while R is busy now all run in order, instead of only the first.
+- fish completion now works with fish 4, including after `--r-home` and `--r-provider` (#564).
+- Shell completion no longer offers hidden options (#564).
+- An empty `ARF_HISTORY_DIR` no longer breaks commands that do not use history, such as `arf completions` and `arf ipc` (#564).
+- `--history-dir` and `ARF_HISTORY_DIR` now accept paths that are not valid UTF-8, as `--config` and `--r-home` already do (#564).
+- Commands typed ahead while R is busy now all run in order, instead of only the first (#566).
 
 ## [0.7.3] - 2026-12-14
 
