@@ -81,7 +81,7 @@ jobs:
         with:
           key: rig-project-integration-tests
       - name: Install pinned mise tools
-        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         # Keep Node's temp directory with isolated mise data; Windows defaults TEMP to C:.
         env:
           TEMP: ${{ runner.temp }}
