@@ -84,7 +84,7 @@ jobs:
       - name: Set up Air CLI
         uses: posit-dev/setup-air@482cb5912394878ab5a63b75db0f9d19cc6df5ba # v1
       - name: Install R
-        uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
+        uses: r-lib/actions/setup-r@1e03434f9fdf4224c0fdecbfa86c12cc9505979a # v2
         with:
           r-version: ${{ matrix.r-version }}
           use-public-rspm: true
