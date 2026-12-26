@@ -124,13 +124,21 @@ pub fn spawn_watchdog(
 /// the executable's bytes.
 pub fn compile_fixture(name: &str) -> std::result::Result<Vec<u8>, String> {
     let build_dir = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let fixture = compile_fixture_in(name, build_dir.path())?;
+    fs::read(fixture).map_err(|error| format!("failed to read the {name} test fixture: {error}"))
+}
+
+/// Compile a native test fixture into `dir` and return the executable's path.
+///
+/// Prefer this when the test runs the fixture itself. If the test process
+/// wrote the executable, a child forked by a concurrent test could briefly
+/// inherit the writable descriptor, and running it would fail with ETXTBSY.
+pub fn compile_fixture_in(name: &str, dir: &Path) -> std::result::Result<PathBuf, String> {
     let fixture_source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("fixtures")
         .join(format!("{name}.rs"));
-    let fixture = build_dir
-        .path()
-        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    let fixture = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     let compiler = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     let output = Command::new(compiler)
         .arg(fixture_source)
@@ -148,7 +156,7 @@ pub fn compile_fixture(name: &str) -> std::result::Result<Vec<u8>, String> {
             String::from_utf8_lossy(&output.stderr)
         ));
     }
-    fs::read(fixture).map_err(|error| format!("failed to read the {name} test fixture: {error}"))
+    Ok(fixture)
 }
 
 /// Write an executable file, creating its parent directory when needed.

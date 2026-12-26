@@ -8,17 +8,28 @@
 //! stderr for the "IPC server listening on:" message, then uses
 //! `arf ipc eval` / `arf ipc send` CLI commands to interact with R.
 
+use crate::common::poll_until;
 use std::ffi::OsStr;
-use std::io::BufRead;
-use std::path::Path;
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::Mutex;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Timeout for waiting for IPC server to start.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long a process may take to exit after SIGTERM before it is killed.
+/// R only notices the signal between evaluations, so a busy session needs the
+/// fallback.
+#[cfg(unix)]
+const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How much of each output stream is reported. A stray descendant can keep
+/// writing for as long as it lives.
+pub(crate) const OUTPUT_LIMIT: u64 = 1024 * 1024;
 
 /// Parse JSON from an IPC output, including stdout/stderr in the panic
 /// message on failure for easier debugging.
@@ -96,17 +107,25 @@ pub(crate) fn run_ipc_command_with_env(
 ///
 /// Spawns `arf headless` and waits for IPC readiness by monitoring
 /// stderr for the "IPC server listening on:" message.
+///
+/// The value owns the child from the moment it is spawned: dropping it, also
+/// while startup is failing, stops and reaps the process and removes the
+/// socket and session file the process could not remove itself.
 pub(crate) struct HeadlessProcess {
-    pub(crate) child: Child,
+    /// Only reaped by `try_wait` and `kill`, which keep `status` up to date.
+    child: Child,
+    /// Set once the process has been reaped.
+    status: Option<ExitStatus>,
     pub(crate) pid: u32,
     env_overrides: Vec<(String, String)>,
-    _stderr_thread: Option<thread::JoinHandle<()>>,
-    _stdout_thread: Option<thread::JoinHandle<()>>,
-    shutdown: Arc<AtomicBool>,
-    /// Collected stderr from the headless process (status messages, visible eval errors).
-    stderr_output: Arc<Mutex<String>>,
-    /// Collected stdout from the headless process (visible eval output).
-    stdout_output: Arc<Mutex<String>>,
+    /// Set once the process has written its session file.
+    session: Option<OwnedSession>,
+    /// Whether `session` is final.
+    ready: bool,
+    /// Status messages and visible eval errors.
+    stderr: OutputFile,
+    /// Visible eval output.
+    stdout: OutputFile,
 }
 
 impl HeadlessProcess {
@@ -170,12 +189,30 @@ impl HeadlessProcess {
         extra_args: &[&OsStr],
         env_overrides: &[(&str, &str)],
         current_dir: Option<&Path>,
+        creation_flags: Option<u32>,
+    ) -> Result<Self, String> {
+        Self::spawn_program(
+            Path::new(env!("CARGO_BIN_EXE_arf")),
+            STARTUP_TIMEOUT,
+            extra_args,
+            env_overrides,
+            current_dir,
+            creation_flags,
+        )
+    }
+
+    /// Spawn `program` in place of arf, allowing `startup_timeout` for it to
+    /// become ready.
+    pub(crate) fn spawn_program(
+        program: &Path,
+        startup_timeout: Duration,
+        extra_args: &[&OsStr],
+        env_overrides: &[(&str, &str)],
+        current_dir: Option<&Path>,
         #[allow(unused)] creation_flags: Option<u32>,
     ) -> Result<Self, String> {
-        let bin_path = env!("CARGO_BIN_EXE_arf");
         // When --quiet/--json is used, status messages are suppressed on stderr.
-        // When --log-file is used, stderr is redirected to the file, so the
-        // pipe is disconnected. In these cases, fall back to polling for readiness
+        // When --log-file is used, stderr is redirected to that file. In these cases, fall back to polling for readiness
         // instead of monitoring stderr for the "IPC server listening" message.
         let poll_for_readiness = extra_args.iter().any(|arg| *arg == OsStr::new("--quiet"))
             || extra_args.iter().any(|arg| *arg == OsStr::new("--json"))
@@ -183,7 +220,7 @@ impl HeadlessProcess {
                 .iter()
                 .any(|arg| *arg == OsStr::new("--log-file"));
 
-        let mut cmd = Command::new(bin_path);
+        let mut cmd = Command::new(program);
         cmd.arg("headless");
         cmd.env_remove("ARF_CONFIG");
         // Most tests in this module exercise headless execution rather than
@@ -205,9 +242,14 @@ impl HeadlessProcess {
         if let Some(current_dir) = current_dir {
             cmd.current_dir(current_dir);
         }
+
+        let (stderr, stderr_writer) =
+            OutputFile::create().map_err(|e| format!("Failed to create stderr file: {e}"))?;
+        let (stdout, stdout_writer) =
+            OutputFile::create().map_err(|e| format!("Failed to create stdout file: {e}"))?;
         cmd.stdin(Stdio::null());
-        cmd.stdout(Stdio::piped());
-        cmd.stderr(Stdio::piped());
+        cmd.stdout(stdout_writer);
+        cmd.stderr(stderr_writer);
 
         #[cfg(windows)]
         if let Some(flags) = creation_flags {
@@ -215,150 +257,219 @@ impl HeadlessProcess {
             cmd.creation_flags(flags);
         }
 
-        let mut child = cmd
+        #[cfg(unix)]
+        ensure_shared_socket_dir();
+        let child = cmd
             .spawn()
             .map_err(|e| format!("Failed to spawn arf headless: {e}"))?;
-        let pid = child.id();
-
-        let stderr = child.stderr.take().expect("stderr should be piped");
-        let stdout = child.stdout.take().expect("stdout should be piped");
-        let stderr_output = Arc::new(Mutex::new(String::new()));
-        let stdout_output = Arc::new(Mutex::new(String::new()));
-        let stderr_clone = Arc::clone(&stderr_output);
-        let stdout_clone = Arc::clone(&stdout_output);
-        let shutdown = Arc::new(AtomicBool::new(false));
-        let shutdown_clone = Arc::clone(&shutdown);
-        let shutdown_clone2 = Arc::clone(&shutdown);
-
-        // Channel to signal IPC readiness (used when stderr is available)
-        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<()>();
-        let mut ready_tx = Some(ready_tx);
-
-        // Spawn a thread to read stderr and detect IPC readiness
-        let stderr_thread = thread::spawn(move || {
-            let reader = std::io::BufReader::new(stderr);
-            for line in reader.lines() {
-                if shutdown_clone.load(Ordering::Relaxed) {
-                    break;
-                }
-                match line {
-                    Ok(line) => {
-                        if line.contains("IPC server listening on:")
-                            && let Some(tx) = ready_tx.take()
-                        {
-                            let _ = tx.send(());
-                        }
-                        if let Ok(mut output) = stderr_clone.lock() {
-                            output.push_str(&line);
-                            output.push('\n');
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
-        });
-
-        // Spawn a thread to read stdout (visible eval output goes here)
-        let stdout_thread = thread::spawn(move || {
-            let mut reader = std::io::BufReader::new(stdout);
-            let mut buf = String::new();
-            loop {
-                if shutdown_clone2.load(Ordering::Relaxed) {
-                    break;
-                }
-                buf.clear();
-                match reader.read_line(&mut buf) {
-                    Ok(0) => break,
-                    Ok(_) => {
-                        if let Ok(mut output) = stdout_clone.lock() {
-                            output.push_str(&buf);
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
-        });
-
-        // Wait for IPC readiness
-        if poll_for_readiness {
-            // Stderr readiness message is not available (suppressed in --quiet
-            // mode, or pipe disconnected in --log-file mode). Probe readiness
-            // by running an actual RPC (`arf ipc eval "1"`) until it succeeds.
-            // This ensures R is fully initialized and `set_r_at_prompt(true)`
-            // has been called, unlike `ipc status` which only checks the
-            // session file.
-            let start = std::time::Instant::now();
-            let mut last_probe_err = String::new();
-            loop {
-                if start.elapsed() > STARTUP_TIMEOUT {
-                    let _ = child.kill();
-                    let server_stderr = stderr_output.lock().map(|s| s.clone()).unwrap_or_default();
-                    return Err(format!(
-                        "Timeout waiting for IPC eval to succeed (polling mode).\n\
-                         Server stderr:\n{server_stderr}\n\
-                         Last probe error:\n{last_probe_err}"
-                    ));
-                }
-                // Check if the process has exited early (e.g. error)
-                if let Ok(Some(status)) = child.try_wait() {
-                    let output = stderr_output.lock().map(|s| s.clone()).unwrap_or_default();
-                    return Err(format!(
-                        "Headless process exited early with {status}. Stderr:\n{output}"
-                    ));
-                }
-                // Try a real RPC to confirm R is ready
-                let mut probe = Command::new(bin_path);
-                probe.args([
-                    "ipc",
-                    "eval",
-                    "1",
-                    "--pid",
-                    &pid.to_string(),
-                    "--timeout",
-                    "500",
-                ]);
-                for (key, value) in env_overrides {
-                    probe.env(key, value);
-                }
-                let probe = probe.output();
-                match probe {
-                    Ok(output) if output.status.success() => break,
-                    Ok(output) => {
-                        last_probe_err = String::from_utf8_lossy(&output.stderr).into_owned();
-                    }
-                    Err(e) => {
-                        last_probe_err = e.to_string();
-                    }
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-        } else {
-            match ready_rx.recv_timeout(STARTUP_TIMEOUT) {
-                Ok(()) => {}
-                Err(_) => {
-                    // Kill the process and report what we got
-                    let _ = child.kill();
-                    let output = stderr_output.lock().map(|s| s.clone()).unwrap_or_default();
-                    return Err(format!(
-                        "Timeout waiting for headless IPC server to start. Stderr:\n{output}"
-                    ));
-                }
-            }
-        }
-
-        Ok(HeadlessProcess {
+        // Take ownership before anything else can fail or panic.
+        let mut process = HeadlessProcess {
+            pid: child.id(),
             child,
-            pid,
             env_overrides: env_overrides
                 .iter()
                 .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
                 .collect(),
-            _stderr_thread: Some(stderr_thread),
-            _stdout_thread: Some(stdout_thread),
-            shutdown,
-            stderr_output,
-            stdout_output,
-        })
+            status: None,
+            session: None,
+            ready: false,
+            stderr,
+            stdout,
+        };
+
+        let started = Instant::now();
+        let ready = if poll_for_readiness {
+            process.poll_until_ready(program, startup_timeout)
+        } else {
+            process.wait_for_ready_message(startup_timeout)
+        };
+        if let Err(reason) = ready {
+            let elapsed = started.elapsed();
+            // Stop first, so that the output below is complete.
+            process.stop();
+            return Err(format!(
+                "{reason} (pid {}, after {elapsed:.1?})\nServer stdout:\n{}\nServer stderr:\n{}",
+                process.pid,
+                process.stdout_output(),
+                process.stderr_output()
+            ));
+        }
+        process.remember_session();
+        process.ready = true;
+        Ok(process)
+    }
+
+    /// Wait until the readiness message has been written to stderr.
+    fn wait_for_ready_message(&mut self, timeout: Duration) -> Result<(), String> {
+        let started = Instant::now();
+        let mut position = 0;
+        loop {
+            if self
+                .stderr
+                .scan_for("IPC server listening on:", &mut position)
+            {
+                return Ok(());
+            }
+            self.check_not_exited()?;
+            if started.elapsed() >= timeout {
+                return Err("Timeout waiting for headless IPC server to start".to_string());
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Wait until an actual RPC (`arf ipc eval "1"`) succeeds.
+    ///
+    /// Used when the readiness message is not available on stderr (suppressed
+    /// in --quiet mode, or redirected in --log-file mode). This ensures R is
+    /// fully initialized and `set_r_at_prompt(true)` has been called, unlike
+    /// `ipc status` which only checks the session file.
+    fn poll_until_ready(&mut self, program: &Path, timeout: Duration) -> Result<(), String> {
+        let started = Instant::now();
+        let mut last_probe_error = String::new();
+        loop {
+            self.check_not_exited()?;
+            let remaining = timeout.saturating_sub(started.elapsed());
+            if remaining.is_zero() {
+                return Err(format!(
+                    "Timeout waiting for IPC eval to succeed (polling mode); \
+                     last probe error: {last_probe_error}"
+                ));
+            }
+            match self.probe(program, remaining) {
+                Ok(()) => return Ok(()),
+                // A probe cut short by the deadline says less than its predecessor.
+                Err(error) if last_probe_error.is_empty() || started.elapsed() < timeout => {
+                    last_probe_error = error;
+                }
+                Err(_) => {}
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// Run one readiness RPC, killing the client if it exceeds `timeout`.
+    fn probe(&self, program: &Path, timeout: Duration) -> Result<(), String> {
+        let mut command = Command::new(program);
+        command.args([
+            "ipc",
+            "eval",
+            "1",
+            "--pid",
+            &self.pid.to_string(),
+            "--timeout",
+            "500",
+        ]);
+        for (key, value) in &self.env_overrides {
+            command.env(key, value);
+        }
+        // Not a pipe: a descendant of the client could keep it open.
+        let (stderr, stderr_writer) = OutputFile::create().map_err(|e| e.to_string())?;
+        let mut client = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(stderr_writer)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let status = poll_until(timeout, Duration::from_millis(10), || {
+            client.try_wait().ok().flatten()
+        });
+        let Some(status) = status else {
+            let _ = client.kill();
+            let _ = client.wait();
+            return Err(format!("probe did not finish within {timeout:.1?}"));
+        };
+        if status.success() {
+            return Ok(());
+        }
+        Err(format!("{status}: {}", stderr.contents()))
+    }
+
+    fn check_not_exited(&mut self) -> Result<(), String> {
+        match self.try_wait() {
+            Ok(Some(status)) => Err(format!("Headless process exited early with {status}")),
+            _ => Ok(()),
+        }
+    }
+
+    /// Stop and reap the process, then clean up whatever it left behind.
+    /// Repeated calls have no effect.
+    pub(crate) fn stop(&mut self) {
+        if !matches!(self.try_wait(), Ok(Some(_))) {
+            #[cfg(unix)]
+            self.terminate_gracefully();
+            self.kill();
+        }
+        if let Some(session) = self.session.take() {
+            session.remove();
+        }
+    }
+
+    /// Kill and reap the process, unless it has been reaped already.
+    pub(crate) fn kill(&mut self) {
+        if self.status.is_none() {
+            let _ = self.child.kill();
+            self.remember_session();
+            self.status = self.child.wait().ok();
+        }
+    }
+
+    /// Reap the process if it has exited, and return its status.
+    pub(crate) fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
+        if self.status.is_none() {
+            self.remember_session();
+            self.status = self.child.try_wait()?;
+        }
+        Ok(self.status)
+    }
+
+    /// Let arf run its own shutdown, which removes its socket and session file.
+    /// Windows has no equivalent which works without a new process group.
+    #[cfg(unix)]
+    fn terminate_gracefully(&mut self) {
+        use nix::sys::signal::{Signal, kill};
+
+        // The child has not been reaped, so the PID cannot have been reused.
+        if kill(nix::unistd::Pid::from_raw(self.pid as i32), Signal::SIGTERM).is_ok() {
+            poll_until(GRACEFUL_STOP_TIMEOUT, Duration::from_millis(10), || {
+                self.try_wait().ok().flatten()
+            });
+        }
+    }
+
+    /// Path of the session file this process writes.
+    fn session_file(&self) -> Option<PathBuf> {
+        const VARIABLE: &str = "ARF_IPC_SESSIONS_DIR";
+        let sessions_dir = self
+            .env_overrides
+            .iter()
+            .rev()
+            .find(|(key, _)| key == VARIABLE)
+            .map(|(_, value)| value.into())
+            .or_else(|| std::env::var_os(VARIABLE))
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| dirs::cache_dir().map(|dir| dir.join("arf").join("sessions")))?;
+        Some(sessions_dir.join(format!("{}.json", self.pid)))
+    }
+
+    /// Identify the files to remove. Only valid until the process is reaped,
+    /// because another process may get its PID afterwards.
+    ///
+    /// During startup, this may find the file of a dead process which had the
+    /// same PID, until arf overwrites it. Once arf is ready it has written its
+    /// own file and changes neither identity, so any later change is somebody
+    /// else's.
+    fn remember_session(&mut self) {
+        if self.ready {
+            return;
+        }
+        let session = self
+            .session_file()
+            .and_then(|path| OwnedSession::new(path, self.pid));
+        if session.is_some() {
+            self.session = session;
+        }
     }
 
     /// Run `arf ipc eval <code> --pid <pid>` and return (stdout, stderr, success).
@@ -573,13 +684,10 @@ impl HeadlessProcess {
 
     /// Wait for the headless process to exit, with a timeout.
     /// Returns the `ExitStatus` on success.
-    pub(crate) fn wait_for_exit(
-        &mut self,
-        timeout: Duration,
-    ) -> Result<std::process::ExitStatus, String> {
+    pub(crate) fn wait_for_exit(&mut self, timeout: Duration) -> Result<ExitStatus, String> {
         let start = std::time::Instant::now();
         loop {
-            match self.child.try_wait() {
+            match self.try_wait() {
                 Ok(Some(status)) => return Ok(status),
                 Ok(None) => {
                     if start.elapsed() > timeout {
@@ -594,18 +702,12 @@ impl HeadlessProcess {
 
     /// Get the headless process's stderr output collected so far.
     pub(crate) fn stderr_output(&self) -> String {
-        self.stderr_output
-            .lock()
-            .map(|s| s.clone())
-            .unwrap_or_default()
+        self.stderr.contents()
     }
 
     /// Get the headless process's stdout output collected so far.
     pub(crate) fn stdout_output(&self) -> String {
-        self.stdout_output
-            .lock()
-            .map(|s| s.clone())
-            .unwrap_or_default()
+        self.stdout.contents()
     }
 
     /// Get all output (stdout + stderr) from the headless process.
@@ -616,9 +718,172 @@ impl HeadlessProcess {
 
 impl Drop for HeadlessProcess {
     fn drop(&mut self) {
-        self.shutdown.store(true, Ordering::Relaxed);
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.stop();
+    }
+}
+
+/// Create the socket directory shared by all sessions, if there is one.
+///
+/// A session which had to create the directory removes it on exit when it is
+/// empty. Another session starting at that moment then fails to bind its
+/// socket, so no session under test may be the one to create it.
+#[cfg(unix)]
+fn ensure_shared_socket_dir() {
+    use std::os::unix::fs::DirBuilderExt;
+
+    if let Some(runtime_dir) = dirs::runtime_dir() {
+        // Usually it exists already. arf reports any other problem itself.
+        let _ = std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(runtime_dir.join("arf"));
+    }
+}
+
+/// Receives what a process writes to stdout or stderr.
+///
+/// Unlike a pipe, a file needs no reader thread, and descendants which
+/// inherited it can neither delay reading it nor block when nobody does.
+pub(crate) struct OutputFile {
+    file: Mutex<File>,
+    /// Removes the file on drop.
+    _path: tempfile::TempPath,
+}
+
+impl OutputFile {
+    /// Create the file, and return a handle to pass to the process.
+    pub(crate) fn create() -> std::io::Result<(Self, File)> {
+        let (file, path) = tempfile::NamedTempFile::new()?.into_parts();
+        // Opened separately, because a duplicated handle would share its
+        // position with `file`.
+        let writer = File::options().append(true).open(&path)?;
+        let output = Self {
+            file: Mutex::new(file),
+            _path: path,
+        };
+        Ok((output, writer))
+    }
+
+    /// Everything written so far, without the middle part if that exceeds
+    /// [`OUTPUT_LIMIT`]. The last line may still be incomplete.
+    pub(crate) fn contents(&self) -> String {
+        let mut file = self.file.lock().unwrap_or_else(|error| error.into_inner());
+        Self::read_bounded(&mut file)
+            .unwrap_or_else(|error| format!("[failed to read output: {error}]\n"))
+    }
+
+    fn read_bounded(file: &mut File) -> std::io::Result<String> {
+        let length = file.metadata()?.len();
+        let mut read = |start, length| {
+            Self::read_part(file, start, length)
+                .map(|part| String::from_utf8_lossy(&part).into_owned())
+        };
+        if length <= OUTPUT_LIMIT {
+            return read(0, length);
+        }
+        let half = OUTPUT_LIMIT / 2;
+        let start = read(0, half)?;
+        let end = read(length - half, half)?;
+        Ok(format!("{start}\n[output truncated]\n{end}"))
+    }
+
+    fn read_part(file: &mut File, start: u64, length: u64) -> std::io::Result<Vec<u8>> {
+        let mut part = Vec::new();
+        file.seek(SeekFrom::Start(start))?;
+        file.take(length).read_to_end(&mut part)?;
+        Ok(part)
+    }
+
+    /// Look for `text` in the next part of the output, and advance `position`
+    /// for the next call. Unlike [`Self::contents`], this skips nothing.
+    pub(crate) fn scan_for(&self, text: &str, position: &mut u64) -> bool {
+        let mut file = self.file.lock().unwrap_or_else(|error| error.into_inner());
+        let part = Self::read_part(&mut file, *position, OUTPUT_LIMIT).unwrap_or_default();
+        // Text at the end of this part may continue in the next one.
+        *position += part.len().saturating_sub(text.len() - 1) as u64;
+        part.windows(text.len())
+            .any(|window| window == text.as_bytes())
+    }
+}
+
+/// The session file of a process and the socket named in it.
+struct OwnedSession {
+    path: PathBuf,
+    pid: u32,
+    started_at: String,
+    #[cfg(unix)]
+    socket: Option<OwnedSocket>,
+}
+
+impl OwnedSession {
+    fn new(path: PathBuf, pid: u32) -> Option<Self> {
+        let session: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+        if session["pid"] != pid {
+            return None;
+        }
+        Some(Self {
+            pid,
+            started_at: session["started_at"].as_str()?.to_string(),
+            #[cfg(unix)]
+            socket: OwnedSocket::new(session["socket_path"].as_str()?.into()),
+            path,
+        })
+    }
+
+    /// Remove both files, unless another process has replaced them.
+    fn remove(&self) {
+        #[cfg(unix)]
+        if let Some(socket) = &self.socket {
+            socket.remove();
+        }
+        if Self::new(self.path.clone(), self.pid)
+            .is_some_and(|current| current.started_at == self.started_at)
+        {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// A socket file, identified so that a replacement at its path is not removed.
+#[cfg(unix)]
+pub(crate) struct OwnedSocket {
+    path: PathBuf,
+    identity: (u64, u64),
+}
+
+#[cfg(unix)]
+impl OwnedSocket {
+    pub(crate) fn new(path: PathBuf) -> Option<Self> {
+        let identity = Self::identity(&path)?;
+        Some(Self { path, identity })
+    }
+
+    fn identity(path: &Path) -> Option<(u64, u64)> {
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
+
+        let metadata = path.symlink_metadata().ok()?;
+        metadata
+            .file_type()
+            .is_socket()
+            .then(|| (metadata.dev(), metadata.ino()))
+    }
+
+    pub(crate) fn remove(&self) {
+        if Self::identity(&self.path) != Some(self.identity)
+            || std::fs::remove_file(&self.path).is_err()
+        {
+            return;
+        }
+        // Without XDG_RUNTIME_DIR, arf creates a directory for each socket.
+        // This only succeeds when it is empty.
+        if let Some(parent) = self.path.parent()
+            && parent.parent() == Some(std::env::temp_dir().as_path())
+            && parent
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("arf-"))
+        {
+            let _ = std::fs::remove_dir(parent);
+        }
     }
 }
 
