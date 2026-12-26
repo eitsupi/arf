@@ -295,6 +295,7 @@ impl TerminalBuilder {
             recording: AutomaticRecording {
                 mode: AutomaticRecordingMode::Always,
                 directory: Some(terminal.artifacts.clone()),
+                ..AutomaticRecording::default()
             },
             style: defaults.style,
         })?;
