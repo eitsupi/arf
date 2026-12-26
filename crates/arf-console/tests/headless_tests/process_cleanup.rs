@@ -202,6 +202,44 @@ fn only_the_own_session_file_is_removed() {
     }
 }
 
+/// A dead process with the same PID may have left a session file, which is
+/// there until arf overwrites it.
+#[cfg(unix)]
+#[test]
+fn a_stale_session_file_does_not_hide_the_own_one() {
+    let sessions = tempfile::tempdir().expect("create sessions dir");
+    // `sh headless ...` runs this script, and arf then takes over its PID.
+    let script = r#"
+printf '{"pid": %s, "started_at": "2020-01-01T00:00:00+00:00", "socket_path": "/nonexistent"}' $$ \
+    > "$ARF_IPC_SESSIONS_DIR/$$.json"
+exec "$ARF_UNDER_TEST" headless "$@"
+"#;
+    std::fs::write(sessions.path().join("headless"), script).expect("write script");
+    let mut process = HeadlessProcess::spawn_program(
+        "/bin/sh".as_ref(),
+        Duration::from_secs(30),
+        &[],
+        &[
+            ("ARF_IPC_SESSIONS_DIR", sessions.path().to_str().unwrap()),
+            ("ARF_UNDER_TEST", env!("CARGO_BIN_EXE_arf")),
+        ],
+        Some(sessions.path()),
+        None,
+    )
+    .expect("Failed to spawn headless");
+    let path = sessions.path().join(format!("{}.json", process.pid));
+    let session: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("read session file"))
+            .expect("parse session file");
+    let socket = std::path::PathBuf::from(session["socket_path"].as_str().unwrap());
+    assert!(socket.exists(), "missing socket {}", socket.display());
+
+    process.kill();
+    process.stop();
+    assert!(!path.exists(), "session file was left behind");
+    assert!(!socket.exists(), "{} was left behind", socket.display());
+}
+
 /// The files identified at startup stay the only ones to remove, also when
 /// they are replaced while the process still runs.
 #[test]

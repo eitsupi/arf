@@ -120,6 +120,8 @@ pub(crate) struct HeadlessProcess {
     env_overrides: Vec<(String, String)>,
     /// Set once the process has written its session file.
     session: Option<OwnedSession>,
+    /// Whether `session` is final.
+    ready: bool,
     /// Status messages and visible eval errors.
     stderr: OutputFile,
     /// Visible eval output.
@@ -270,6 +272,7 @@ impl HeadlessProcess {
                 .collect(),
             status: None,
             session: None,
+            ready: false,
             stderr,
             stdout,
         };
@@ -292,6 +295,7 @@ impl HeadlessProcess {
             ));
         }
         process.remember_session();
+        process.ready = true;
         Ok(process)
     }
 
@@ -452,14 +456,19 @@ impl HeadlessProcess {
     /// Identify the files to remove. Only valid until the process is reaped,
     /// because another process may get its PID afterwards.
     ///
-    /// The first result is kept, because arf writes the session file after
-    /// creating the socket and never changes either identity. Any later change
-    /// is somebody else's.
+    /// During startup, this may find the file of a dead process which had the
+    /// same PID, until arf overwrites it. Once arf is ready it has written its
+    /// own file and changes neither identity, so any later change is somebody
+    /// else's.
     fn remember_session(&mut self) {
-        if self.session.is_none() {
-            self.session = self
-                .session_file()
-                .and_then(|path| OwnedSession::new(path, self.pid));
+        if self.ready {
+            return;
+        }
+        let session = self
+            .session_file()
+            .and_then(|path| OwnedSession::new(path, self.pid));
+        if session.is_some() {
+            self.session = session;
         }
     }
 
