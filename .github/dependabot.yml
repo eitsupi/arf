@@ -47,6 +47,6 @@ updates:
   - package-ecosystem: rust-toolchain
     directory: /
     commit-message:
-      prefix: "chore: "
+      prefix: "build: "
     schedule:
       interval: weekly
