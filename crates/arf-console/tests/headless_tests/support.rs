@@ -452,13 +452,14 @@ impl HeadlessProcess {
     /// Identify the files to remove. Only valid until the process is reaped,
     /// because another process may get its PID afterwards.
     ///
-    /// Keeps the last known ones if the session file is gone.
+    /// The first result is kept, because arf writes the session file after
+    /// creating the socket and never changes either identity. Any later change
+    /// is somebody else's.
     fn remember_session(&mut self) {
-        let session = self
-            .session_file()
-            .and_then(|path| OwnedSession::new(path, self.pid));
-        if session.is_some() {
-            self.session = session;
+        if self.session.is_none() {
+            self.session = self
+                .session_file()
+                .and_then(|path| OwnedSession::new(path, self.pid));
         }
     }
 

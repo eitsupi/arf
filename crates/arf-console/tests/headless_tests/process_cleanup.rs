@@ -202,6 +202,47 @@ fn only_the_own_session_file_is_removed() {
     }
 }
 
+/// The files identified at startup stay the only ones to remove, also when
+/// they are replaced while the process still runs.
+#[test]
+fn files_replaced_before_the_process_is_reaped_are_kept() {
+    let sessions = tempfile::tempdir().expect("create sessions dir");
+    let mut process = HeadlessProcess::spawn_with_sessions_dir(sessions.path().to_str().unwrap())
+        .expect("Failed to spawn headless");
+    let path = sessions.path().join(format!("{}.json", process.pid));
+    let contents = std::fs::read(&path).expect("read session file");
+    let mut session: serde_json::Value =
+        serde_json::from_slice(&contents).expect("parse session file");
+    #[cfg(unix)]
+    let (socket, _listener) = {
+        // Both sockets exist until the rename, so their inodes differ.
+        let socket = std::path::PathBuf::from(session["socket_path"].as_str().unwrap());
+        let replacement = sessions.path().join("replacement.sock");
+        let listener =
+            std::os::unix::net::UnixListener::bind(&replacement).expect("bind replacement");
+        std::fs::rename(&replacement, &socket).expect("replace socket");
+        (socket, listener)
+    };
+    session["started_at"] = serde_json::json!("2100-01-01T00:00:00+00:00");
+    std::fs::write(&path, session.to_string()).expect("replace session file");
+
+    assert!(process.try_wait().expect("poll headless").is_none());
+    // Not a graceful stop, during which arf would remove files itself.
+    process.kill();
+    process.stop();
+
+    let session_file_kept = path.exists();
+    #[cfg(unix)]
+    let socket_kept = {
+        let kept = socket.exists();
+        let _ = std::fs::remove_file(&socket);
+        kept
+    };
+    assert!(session_file_kept, "the replaced session file was removed");
+    #[cfg(unix)]
+    assert!(socket_kept, "the replaced socket was removed");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_replaced_socket_is_not_removed() {
