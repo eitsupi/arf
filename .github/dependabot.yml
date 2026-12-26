@@ -50,7 +50,3 @@ updates:
       prefix: "chore: "
     schedule:
       interval: weekly
-    # Has no effect until Dependabot reads Rust release dates:
-    # https://github.com/dependabot/dependabot-core/issues/16940
-    cooldown:
-      default-days: 7
