@@ -344,7 +344,7 @@ pub struct CliSession {
 }
 
 impl CliSession {
-    fn new(
+    pub(super) fn new(
         name: &str,
         args: &[&str],
         cwd: &std::path::Path,
@@ -379,14 +379,16 @@ impl CliSession {
         Ok(Self { session, artifacts })
     }
 
-    /// Read the current state and keep it as the latest CLI diagnostics.
-    fn observe(&self) -> Result<State> {
-        let state = session_state(&self.session)?;
-        fs::write(
-            self.artifacts.join("state.json"),
-            serde_json::to_vec_pretty(&state)?,
-        )?;
-        Ok(state)
+    /// Keep `state` as the latest CLI diagnostics, without letting a failure to
+    /// do so change the outcome of the wait that observed it.
+    fn save_state(&self, state: &State) {
+        let path = self.artifacts.join("state.json");
+        let saved = serde_json::to_vec_pretty(state)
+            .map_err(anyhow::Error::from)
+            .and_then(|json| Ok(fs::write(&path, json)?));
+        if let Err(error) = saved {
+            eprintln!("could not save {}: {error:#}", path.display());
+        }
     }
 
     /// Wait for the process to exit and return its status.
@@ -398,9 +400,12 @@ impl CliSession {
         let exit = self.session.execute(Operation::WaitExit {
             timeout_ms: Some(WAIT.as_millis().try_into()?),
         });
-        // Observe before reporting a failed wait, so the screen of a CLI that
-        // never exited is kept as well.
-        let state = self.observe();
+        // Read the state before reporting a failed wait, so the screen of a CLI
+        // that never exited is kept as well.
+        let state = session_state(&self.session);
+        if let Ok(state) = &state {
+            self.save_state(state);
+        }
         exit.with_context(|| format!("CLI process did not exit: {state:?}"))?;
         state?
             .exited
@@ -409,7 +414,17 @@ impl CliSession {
 
     /// Wait until the screen shows one complete JSON object and return it.
     pub fn wait_for_json(&self) -> Result<Value> {
-        wait_for_cli_json(WAIT, POLL_INTERVAL, || Ok(self.observe()?.text))
+        let mut last_state = None;
+        let json = wait_for_cli_json(WAIT, POLL_INTERVAL, || {
+            let state = session_state(&self.session)?;
+            let text = state.text.clone();
+            last_state = Some(state);
+            Ok(text)
+        });
+        if let Some(state) = &last_state {
+            self.save_state(state);
+        }
+        json
     }
 }
 
