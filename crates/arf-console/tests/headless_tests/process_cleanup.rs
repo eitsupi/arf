@@ -2,8 +2,9 @@
 //! or session file behind.
 
 use super::common::compile_fixture_in;
-use super::support::HeadlessProcess;
+use super::support::{HeadlessProcess, OutputReader};
 use std::ffi::OsStr;
+use std::io::Write;
 use std::time::{Duration, Instant};
 
 /// Start the failing fixture and return the reported error, after checking
@@ -120,6 +121,16 @@ fn drop_removes_the_session_of_a_busy_process() {
         })
         .expect("evaluation should start");
     });
+}
+
+/// Only the reader's own marker ends the output, not text which resembles it.
+#[test]
+fn marker_like_output_is_collected() {
+    let (mut reader, mut writer) = OutputReader::start(|_| {}).expect("start reader");
+    let output = "before\n\0end of headless process output\0\nafter";
+    writer.write_all(output.as_bytes()).expect("write output");
+    reader.finish();
+    assert_eq!(reader.output(), output);
 }
 
 /// A descendant which keeps the output pipes open must not keep the readers,

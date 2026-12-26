@@ -10,6 +10,7 @@
 
 use crate::common::poll_until;
 use std::ffi::OsStr;
+use std::hash::{BuildHasher, RandomState};
 use std::io::{BufRead, PipeWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -751,19 +752,26 @@ fn ensure_shared_socket_dir() {
 /// The pipe need not reach EOF when the process exits, because a descendant
 /// may have inherited it. Keeping a write end allows ending the output with a
 /// marker instead, so that the reader thread can always be joined.
-struct OutputReader {
+pub(crate) struct OutputReader {
     output: Arc<Mutex<String>>,
     writer: PipeWriter,
+    end_marker: String,
     thread: Option<thread::JoinHandle<()>>,
 }
 
 impl OutputReader {
-    const END_MARKER: &[u8] = b"\0end of headless process output\0\n";
-
     /// Start reading, and return the write end to pass to the process.
-    fn start(
+    pub(crate) fn start(
         mut on_line: impl FnMut(&str) + Send + 'static,
     ) -> std::io::Result<(Self, PipeWriter)> {
+        // Random, so that the process cannot write it by accident.
+        let random = RandomState::new();
+        let end_marker = format!(
+            "\0end of output {:016x}{:016x}\0\n",
+            random.hash_one(0),
+            random.hash_one(1)
+        );
+        let marker = end_marker.clone();
         let (pipe, writer) = std::io::pipe()?;
         let process_writer = writer.try_clone()?;
         let output = Arc::new(Mutex::new(String::new()));
@@ -777,7 +785,7 @@ impl OutputReader {
                     break;
                 }
                 // The marker follows directly after an unterminated last line.
-                let (line, ended) = match buf.strip_suffix(Self::END_MARKER) {
+                let (line, ended) = match buf.strip_suffix(marker.as_bytes()) {
                     Some(line) => (line, true),
                     None => (buf.as_slice(), false),
                 };
@@ -794,21 +802,22 @@ impl OutputReader {
         let reader = Self {
             output,
             writer,
+            end_marker,
             thread: Some(thread),
         };
         Ok((reader, process_writer))
     }
 
     /// Collect everything written so far, then stop the reader.
-    fn finish(&mut self) {
+    pub(crate) fn finish(&mut self) {
         if let Some(thread) = self.thread.take() {
             // This only fails if the reader has already stopped.
-            let _ = self.writer.write_all(Self::END_MARKER);
+            let _ = self.writer.write_all(self.end_marker.as_bytes());
             let _ = thread.join();
         }
     }
 
-    fn output(&self) -> String {
+    pub(crate) fn output(&self) -> String {
         self.output.lock().map(|s| s.clone()).unwrap_or_default()
     }
 }
