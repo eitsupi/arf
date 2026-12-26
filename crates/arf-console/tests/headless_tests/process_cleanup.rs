@@ -253,12 +253,17 @@ fn files_replaced_before_the_process_is_reaped_are_kept() {
         serde_json::from_slice(&contents).expect("parse session file");
     #[cfg(unix)]
     let (socket, _listener) = {
-        // Both sockets exist until the rename, so their inodes differ.
+        // Both sockets exist until the rename, so their inodes differ. They
+        // share a directory, because sessions may be on another file system.
         let socket = std::path::PathBuf::from(session["socket_path"].as_str().unwrap());
-        let replacement = sessions.path().join("replacement.sock");
+        let replacement = socket.with_extension("new");
         let listener =
             std::os::unix::net::UnixListener::bind(&replacement).expect("bind replacement");
-        std::fs::rename(&replacement, &socket).expect("replace socket");
+        let renamed = std::fs::rename(&replacement, &socket);
+        if renamed.is_err() {
+            let _ = std::fs::remove_file(&replacement);
+        }
+        renamed.expect("replace socket");
         (socket, listener)
     };
     session["started_at"] = serde_json::json!("2100-01-01T00:00:00+00:00");
