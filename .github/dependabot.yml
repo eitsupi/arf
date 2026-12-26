@@ -43,3 +43,10 @@ updates:
         patterns:
           - "rd-*"
           - "rd2qmd-*"
+
+  - package-ecosystem: rust-toolchain
+    directory: /
+    commit-message:
+      prefix: "build: "
+    schedule:
+      interval: weekly
