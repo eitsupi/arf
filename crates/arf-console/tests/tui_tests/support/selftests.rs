@@ -1,7 +1,8 @@
-use super::terminal::output_events;
+use super::terminal::{CliSession, output_events, wait_for_cli_json};
 use super::{DEFAULT_CONFIG, PROMPT, SharedResources, Terminal, run_case_with};
 use anyhow::{Context, Result, ensure};
 use std::fs;
+use std::time::Duration;
 
 #[test]
 fn recording_concatenates_output_without_input_or_resize_events() -> Result<()> {
@@ -56,6 +57,78 @@ truncated"#,
     ] {
         assert!(output_events(recording).is_err(), "accepted {recording:?}");
     }
+}
+
+#[test]
+fn cli_json_wait_accepts_output_that_completes_after_the_first_read() -> Result<()> {
+    // An exited CLI whose PTY output reaches the screen late, in pieces.
+    let mut screens = [
+        "",
+        "{\n  \"error\": {\n",
+        "{\n  \"error\": {\n    \"code\": \"LATE\"\n  }\n",
+        "{\n  \"error\": {\n    \"code\": \"LATE\"\n  }\n}\n",
+    ]
+    .into_iter();
+    let json = wait_for_cli_json(Duration::from_secs(30), Duration::ZERO, || {
+        Ok(screens
+            .next()
+            .context("polled past the complete object")?
+            .to_owned())
+    })?;
+    ensure!(json["error"]["code"] == "LATE", "wrong JSON: {json}");
+    ensure!(screens.next().is_none(), "accepted an incomplete screen");
+    Ok(())
+}
+
+#[test]
+fn cli_json_wait_times_out_with_the_last_screen_and_reason() -> Result<()> {
+    for (screen, reason) in [
+        ("plain failure", "lacks a structured JSON object"),
+        (r#"{"error": {}"#, "incomplete or invalid"),
+    ] {
+        let error = wait_for_cli_json(Duration::ZERO, Duration::ZERO, || Ok(screen.to_owned()))
+            .err()
+            .with_context(|| format!("accepted {screen:?}"))?;
+        let message = format!("{error:#}");
+        ensure!(
+            message.contains("timed out")
+                && message.contains(&format!("{screen:?}"))
+                && message.contains(reason),
+            "missing diagnostics: {message}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn cli_waits_ignore_diagnostics_that_cannot_be_saved() -> Result<()> {
+    let work = tempfile::tempdir()?;
+    let artifacts = work.path().join("cli");
+    // A directory in place of the file makes every write fail.
+    let state_file = artifacts.join("state.json");
+    fs::create_dir_all(&state_file)?;
+    let cli = CliSession::new(
+        "cli-diagnostics",
+        &["ipc", "eval"],
+        work.path(),
+        work.path(),
+        artifacts,
+    )?;
+    ensure!(cli.wait_for_exit()? == 2, "wrong exit status");
+    let json = cli.wait_for_json()?;
+    ensure!(
+        json["error"]["code"] == "NO_CODE_PROVIDED",
+        "wrong JSON: {json}"
+    );
+
+    fs::remove_dir(&state_file)?;
+    cli.wait_for_json()?;
+    let saved = fs::read_to_string(&state_file)?;
+    ensure!(
+        saved.contains("NO_CODE_PROVIDED"),
+        "screen was not saved: {saved}"
+    );
+    Ok(())
 }
 
 #[test]

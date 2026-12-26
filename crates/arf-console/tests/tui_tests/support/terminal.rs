@@ -6,10 +6,11 @@ use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::Duration;
 use tempfile::{NamedTempFile, TempDir};
 use tui_test::{
-    AutomaticRecording, KeyAction, OpenOptions, Operation, OperationResult, RunOptions, Session,
-    State,
+    AutomaticRecording, AutomaticRecordingMode, KeyAction, OpenOptions, Operation, OperationResult,
+    RunOptions, Session, State,
 };
 
 pub struct Terminal {
@@ -299,7 +300,13 @@ impl Terminal {
     }
 
     pub fn start_cli_tty(&self, args: &[&str]) -> Result<CliSession> {
-        CliSession::new("arf-cli-tty", args, &self.cwd, self.sessions_dir())
+        CliSession::new(
+            "arf-cli-tty",
+            args,
+            &self.cwd,
+            self.sessions_dir(),
+            self.artifacts.join("cli"),
+        )
     }
 
     pub fn quit(&self) -> Result<()> {
@@ -327,17 +334,24 @@ impl Terminal {
 }
 
 /// A short-lived CLI process attached to its own tui-test PTY.
+///
+/// Its last observed state and recording are kept in the `cli` directory of the
+/// case artifacts, because the main terminal's diagnostics do not cover this
+/// separate PTY.
 pub struct CliSession {
     session: Session,
+    artifacts: PathBuf,
 }
 
 impl CliSession {
-    fn new(
+    pub(super) fn new(
         name: &str,
         args: &[&str],
         cwd: &std::path::Path,
         sessions_dir: &std::path::Path,
+        artifacts: PathBuf,
     ) -> Result<Self> {
+        fs::create_dir_all(&artifacts)?;
         let session = Session::new(name);
         let defaults = OpenOptions::default();
         session.run(RunOptions {
@@ -355,21 +369,104 @@ impl CliSession {
             wait_ready: Some(false),
             restart: false,
             timeouts: defaults.timeouts,
-            recording: AutomaticRecording::default(),
+            recording: AutomaticRecording {
+                mode: AutomaticRecordingMode::Always,
+                directory: Some(artifacts.clone()),
+                ..AutomaticRecording::default()
+            },
             style: defaults.style,
         })?;
-        Ok(Self { session })
+        Ok(Self { session, artifacts })
     }
 
-    pub fn state(&self) -> Result<State> {
-        session_state(&self.session)
+    /// Keep `state` as the latest CLI diagnostics, without letting a failure to
+    /// do so change the outcome of the wait that observed it.
+    fn save_state(&self, state: &State) {
+        let path = self.artifacts.join("state.json");
+        let saved = serde_json::to_vec_pretty(state)
+            .map_err(anyhow::Error::from)
+            .and_then(|json| Ok(fs::write(&path, json)?));
+        if let Err(error) = saved {
+            eprintln!("could not save {}: {error:#}", path.display());
+        }
     }
 
+    /// Wait for the process to exit and return its status.
+    ///
+    /// This says nothing about the output: tui-test only waits a bounded time
+    /// for the PTY reader before it reports the exit, so the final output may
+    /// still be missing from the screen. Use `wait_for_json` for the response.
     pub fn wait_for_exit(&self) -> Result<i32> {
-        wait_for_session_exit(&self.session)?
+        let exit = self.session.execute(Operation::WaitExit {
+            timeout_ms: Some(WAIT.as_millis().try_into()?),
+        });
+        // Read the state before reporting a failed wait, so the screen of a CLI
+        // that never exited is kept as well.
+        let state = session_state(&self.session);
+        if let Ok(state) = &state {
+            self.save_state(state);
+        }
+        exit.with_context(|| format!("CLI process did not exit: {state:?}"))?;
+        state?
             .exited
             .context("CLI process did not report an exit status")
     }
+
+    /// Wait until the screen shows one complete JSON object and return it.
+    pub fn wait_for_json(&self) -> Result<Value> {
+        let mut last_state = None;
+        let json = wait_for_cli_json(WAIT, POLL_INTERVAL, || {
+            let state = session_state(&self.session)?;
+            let text = state.text.clone();
+            last_state = Some(state);
+            Ok(text)
+        });
+        if let Some(state) = &last_state {
+            self.save_state(state);
+        }
+        json
+    }
+}
+
+/// Poll the CLI's screen text until it holds one complete JSON object.
+///
+/// Missing and partial objects both mean that output is still arriving. The
+/// deadline turns output that never completes into a failure which reports the
+/// last text and why it was not accepted.
+pub(super) fn wait_for_cli_json(
+    timeout: Duration,
+    interval: Duration,
+    mut read_text: impl FnMut() -> Result<String>,
+) -> Result<Value> {
+    let mut last = None;
+    let json = try_poll_until(timeout, interval, || {
+        let text = read_text()?;
+        match json_object_from_cli_text(&text) {
+            Ok(json) => Ok(Some(json)),
+            Err(error) => {
+                last = Some((text, error));
+                Ok(None)
+            }
+        }
+    })?;
+    match (json, last) {
+        (Some(json), _) => Ok(json),
+        (None, Some((text, error))) => Err(error.context(format!(
+            "timed out waiting for complete CLI JSON; last screen text: {text:?}"
+        ))),
+        (None, None) => bail!("CLI screen was never read"),
+    }
+}
+
+fn json_object_from_cli_text(text: &str) -> Result<Value> {
+    let start = text
+        .find('{')
+        .context("CLI PTY output lacks a structured JSON object")?;
+    let end = text
+        .rfind('}')
+        .context("CLI PTY output lacks the end of its JSON object")?;
+    ensure!(end >= start, "CLI PTY JSON bounds are invalid");
+    serde_json::from_str(&text[start..=end]).context("CLI PTY JSON object is incomplete or invalid")
 }
 
 impl Drop for CliSession {

@@ -1,7 +1,6 @@
 use super::super::support::{PROMPT, Terminal, run_case, run_case_with};
 use crate::common::read_history_rows;
-use anyhow::{Context, Result, ensure};
-use serde_json::Value;
+use anyhow::{Result, ensure};
 
 #[test]
 fn silent_ipc_evaluation_captures_output_without_printing_in_the_repl() -> Result<()> {
@@ -280,26 +279,16 @@ fn visible_ipc_evaluation_waits_for_approval_and_repl_completion() -> Result<()>
     })
 }
 
-fn json_object_from_cli_text(text: &str) -> Result<Value> {
-    let start = text
-        .find('{')
-        .context("CLI PTY output lacks a structured JSON object")?;
-    let end = text
-        .rfind('}')
-        .context("CLI PTY output lacks the end of its JSON object")?;
-    ensure!(end >= start, "CLI PTY JSON bounds are invalid: {text:?}");
-    Ok(serde_json::from_str(&text[start..=end])?)
-}
-
 #[test]
 fn ipc_eval_without_code_reports_structured_tty_error() -> Result<()> {
     run_case("ipc-eval-no-code-tty", &["--with-ipc"], |terminal| {
         let cli = terminal.start_cli_tty(&["ipc", "eval"])?;
+        let exit_code = cli.wait_for_exit()?;
+        let response = cli.wait_for_json()?;
         ensure!(
-            cli.wait_for_exit()? == 2,
-            "IPC eval without code should exit with client status 2"
+            exit_code == 2,
+            "IPC eval without code should exit with client status 2, not {exit_code}: {response}"
         );
-        let response = json_object_from_cli_text(&cli.state()?.text)?;
         ensure!(
             response["error"]["code"] == "NO_CODE_PROVIDED",
             "wrong no-code error: {response}"
