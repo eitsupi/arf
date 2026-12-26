@@ -10,12 +10,11 @@
 
 use crate::common::poll_until;
 use std::ffi::OsStr;
-use std::hash::{BuildHasher, RandomState};
-use std::io::{BufRead, PipeWriter, Read, Write};
+use std::fs::File;
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -27,6 +26,10 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 /// fallback.
 #[cfg(unix)]
 const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How much of each output stream is reported. A stray descendant can keep
+/// writing for as long as it lives.
+pub(crate) const OUTPUT_LIMIT: u64 = 1024 * 1024;
 
 /// Parse JSON from an IPC output, including stdout/stderr in the panic
 /// message on failure for easier debugging.
@@ -112,14 +115,17 @@ pub(crate) struct HeadlessProcess {
     pub(crate) child: Child,
     pub(crate) pid: u32,
     env_overrides: Vec<(String, String)>,
+    /// Lower bound for `started_at` in a session file of this process.
+    spawned_at: jiff::Timestamp,
+    stopped: bool,
     /// Socket named in the session file. Remembered because any `arf ipc`
     /// command may prune that file as soon as the process is dead.
     #[cfg(unix)]
     socket: Option<OwnedSocket>,
     /// Status messages and visible eval errors.
-    stderr: OutputReader,
+    stderr: OutputFile,
     /// Visible eval output.
-    stdout: OutputReader,
+    stdout: OutputFile,
 }
 
 impl HeadlessProcess {
@@ -206,8 +212,7 @@ impl HeadlessProcess {
         #[allow(unused)] creation_flags: Option<u32>,
     ) -> Result<Self, String> {
         // When --quiet/--json is used, status messages are suppressed on stderr.
-        // When --log-file is used, stderr is redirected to the file, so the
-        // pipe is disconnected. In these cases, fall back to polling for readiness
+        // When --log-file is used, stderr is redirected to that file. In these cases, fall back to polling for readiness
         // instead of monitoring stderr for the "IPC server listening" message.
         let poll_for_readiness = extra_args.iter().any(|arg| *arg == OsStr::new("--quiet"))
             || extra_args.iter().any(|arg| *arg == OsStr::new("--json"))
@@ -238,22 +243,13 @@ impl HeadlessProcess {
             cmd.current_dir(current_dir);
         }
 
-        // Channel to signal IPC readiness (used when stderr is available)
-        let (ready_tx, ready_rx) = mpsc::channel::<()>();
-        let mut ready_tx = Some(ready_tx);
-        let (stderr, stderr_pipe) = OutputReader::start(move |line| {
-            if line.contains("IPC server listening on:")
-                && let Some(tx) = ready_tx.take()
-            {
-                let _ = tx.send(());
-            }
-        })
-        .map_err(|e| format!("Failed to create stderr pipe: {e}"))?;
-        let (stdout, stdout_pipe) = OutputReader::start(|_| {})
-            .map_err(|e| format!("Failed to create stdout pipe: {e}"))?;
+        let (stderr, stderr_writer) =
+            OutputFile::create().map_err(|e| format!("Failed to create stderr file: {e}"))?;
+        let (stdout, stdout_writer) =
+            OutputFile::create().map_err(|e| format!("Failed to create stdout file: {e}"))?;
         cmd.stdin(Stdio::null());
-        cmd.stdout(stdout_pipe);
-        cmd.stderr(stderr_pipe);
+        cmd.stdout(stdout_writer);
+        cmd.stderr(stderr_writer);
 
         #[cfg(windows)]
         if let Some(flags) = creation_flags {
@@ -263,6 +259,7 @@ impl HeadlessProcess {
 
         #[cfg(unix)]
         ensure_shared_socket_dir();
+        let spawned_at = jiff::Timestamp::now();
         let child = cmd
             .spawn()
             .map_err(|e| format!("Failed to spawn arf headless: {e}"))?;
@@ -274,6 +271,8 @@ impl HeadlessProcess {
                 .iter()
                 .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
                 .collect(),
+            spawned_at,
+            stopped: false,
             #[cfg(unix)]
             socket: None,
             stderr,
@@ -284,7 +283,7 @@ impl HeadlessProcess {
         let ready = if poll_for_readiness {
             process.poll_until_ready(program, startup_timeout)
         } else {
-            process.wait_for_ready_message(&ready_rx, startup_timeout)
+            process.wait_for_ready_message(startup_timeout)
         };
         if let Err(reason) = ready {
             let elapsed = started.elapsed();
@@ -302,25 +301,22 @@ impl HeadlessProcess {
         Ok(process)
     }
 
-    /// Wait until the stderr reader has seen the readiness message.
-    fn wait_for_ready_message(
-        &mut self,
-        ready: &mpsc::Receiver<()>,
-        timeout: Duration,
-    ) -> Result<(), String> {
+    /// Wait until the complete readiness message has been written to stderr.
+    fn wait_for_ready_message(&mut self, timeout: Duration) -> Result<(), String> {
         let started = Instant::now();
         loop {
-            let remaining = timeout.saturating_sub(started.elapsed());
-            match ready.recv_timeout(remaining.min(Duration::from_millis(100))) {
-                Ok(()) => return Ok(()),
-                Err(RecvTimeoutError::Timeout) => self.check_not_exited()?,
-                Err(RecvTimeoutError::Disconnected) => {
-                    return Err("Failed to read stderr of the headless process".to_string());
-                }
+            let ready = self
+                .stderr_output()
+                .split_inclusive('\n')
+                .any(|line| line.contains("IPC server listening on:") && line.ends_with('\n'));
+            if ready {
+                return Ok(());
             }
+            self.check_not_exited()?;
             if started.elapsed() >= timeout {
                 return Err("Timeout waiting for headless IPC server to start".to_string());
             }
+            thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -365,12 +361,12 @@ impl HeadlessProcess {
         for (key, value) in &self.env_overrides {
             command.env(key, value);
         }
-        // The error report is far smaller than a pipe buffer, so it can be
-        // read after the client has exited.
+        // Not a pipe: a descendant of the client could keep it open.
+        let (stderr, stderr_writer) = OutputFile::create().map_err(|e| e.to_string())?;
         let mut client = command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::piped())
+            .stderr(stderr_writer)
             .spawn()
             .map_err(|e| e.to_string())?;
         let status = poll_until(timeout, Duration::from_millis(10), || {
@@ -384,11 +380,7 @@ impl HeadlessProcess {
         if status.success() {
             return Ok(());
         }
-        let mut stderr = Vec::new();
-        if let Some(mut pipe) = client.stderr.take() {
-            let _ = pipe.read_to_end(&mut stderr);
-        }
-        Err(format!("{status}: {}", String::from_utf8_lossy(&stderr)))
+        Err(format!("{status}: {}", stderr.contents()))
     }
 
     fn check_not_exited(&mut self) -> Result<(), String> {
@@ -399,7 +391,13 @@ impl HeadlessProcess {
     }
 
     /// Stop and reap the process, then clean up whatever it left behind.
-    fn stop(&mut self) {
+    ///
+    /// Only the first call has an effect. Later on, nothing at the paths used
+    /// by the process can be its own.
+    pub(crate) fn stop(&mut self) {
+        if std::mem::replace(&mut self.stopped, true) {
+            return;
+        }
         if !matches!(self.child.try_wait(), Ok(Some(_))) {
             #[cfg(unix)]
             {
@@ -410,8 +408,6 @@ impl HeadlessProcess {
             let _ = self.child.kill();
             let _ = self.child.wait();
         }
-        self.stderr.finish();
-        self.stdout.finish();
         self.remove_leftovers();
     }
 
@@ -445,14 +441,24 @@ impl HeadlessProcess {
         Some(sessions_dir.join(format!("{}.json", self.pid)))
     }
 
+    /// Read the session file, if this process wrote it. A file which another
+    /// process with the same PID wrote has a `started_at` before this process
+    /// was spawned, or after it was reaped.
+    fn owned_session(&self) -> Option<(PathBuf, serde_json::Value)> {
+        let path = self.session_file()?;
+        let session: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+        let started_at: jiff::Timestamp = session["started_at"].as_str()?.parse().ok()?;
+        let owned = session["pid"] == self.pid
+            && (self.spawned_at..=jiff::Timestamp::now()).contains(&started_at);
+        owned.then_some((path, session))
+    }
+
     #[cfg(unix)]
     fn remember_socket(&mut self) {
         let socket = self
-            .session_file()
-            .and_then(|path| std::fs::read(path).ok())
-            .and_then(|contents| serde_json::from_slice::<serde_json::Value>(&contents).ok())
-            .filter(|session| session["pid"] == self.pid)
-            .and_then(|session| OwnedSocket::new(session["socket_path"].as_str()?.into()));
+            .owned_session()
+            .and_then(|(_, session)| OwnedSocket::new(session["socket_path"].as_str()?.into()));
         if socket.is_some() {
             self.socket = socket;
         }
@@ -468,14 +474,14 @@ impl HeadlessProcess {
             if let Some(socket) = &self.socket {
                 socket.remove();
             }
-            // Leave the files alone in case another process got the same PID.
+            // Leave the file alone in case another process got the same PID.
             let pid = nix::unistd::Pid::from_raw(self.pid as i32);
             if nix::sys::signal::kill(pid, None) != Err(Errno::ESRCH) {
                 return;
             }
         }
         // On Windows the open handle in `child` prevents reuse of the PID.
-        if let Some(path) = self.session_file() {
+        if let Some((path, _)) = self.owned_session() {
             let _ = std::fs::remove_file(path);
         }
     }
@@ -710,12 +716,12 @@ impl HeadlessProcess {
 
     /// Get the headless process's stderr output collected so far.
     pub(crate) fn stderr_output(&self) -> String {
-        self.stderr.output()
+        self.stderr.contents()
     }
 
     /// Get the headless process's stdout output collected so far.
     pub(crate) fn stdout_output(&self) -> String {
-        self.stdout.output()
+        self.stdout.contents()
     }
 
     /// Get all output (stdout + stderr) from the headless process.
@@ -747,84 +753,50 @@ fn ensure_shared_socket_dir() {
     }
 }
 
-/// Collects what a process writes to a pipe.
+/// Receives what a process writes to stdout or stderr.
 ///
-/// The pipe need not reach EOF when the process exits, because a descendant
-/// may have inherited it. Keeping a write end allows ending the output with a
-/// marker instead, so that the reader thread can always be joined.
-pub(crate) struct OutputReader {
-    output: Arc<Mutex<String>>,
-    writer: PipeWriter,
-    end_marker: String,
-    thread: Option<thread::JoinHandle<()>>,
+/// Unlike a pipe, a file needs no reader thread, and descendants which
+/// inherited it can neither delay reading it nor block when nobody does.
+pub(crate) struct OutputFile {
+    file: Mutex<File>,
+    /// Removes the file on drop.
+    _path: tempfile::TempPath,
 }
 
-impl OutputReader {
-    /// Start reading, and return the write end to pass to the process.
-    pub(crate) fn start(
-        mut on_line: impl FnMut(&str) + Send + 'static,
-    ) -> std::io::Result<(Self, PipeWriter)> {
-        // Random, so that the process cannot write it by accident.
-        let random = RandomState::new();
-        let end_marker = format!(
-            "\0end of output {:016x}{:016x}\0\n",
-            random.hash_one(0),
-            random.hash_one(1)
-        );
-        let marker = end_marker.clone();
-        let (pipe, writer) = std::io::pipe()?;
-        let process_writer = writer.try_clone()?;
-        let output = Arc::new(Mutex::new(String::new()));
-        let collected = Arc::clone(&output);
-        let thread = thread::spawn(move || {
-            let mut reader = std::io::BufReader::new(pipe);
-            let mut buf = Vec::new();
-            loop {
-                buf.clear();
-                if !matches!(reader.read_until(b'\n', &mut buf), Ok(1..)) {
-                    break;
-                }
-                // The marker follows directly after an unterminated last line.
-                let (line, ended) = match buf.strip_suffix(marker.as_bytes()) {
-                    Some(line) => (line, true),
-                    None => (buf.as_slice(), false),
-                };
-                let line = String::from_utf8_lossy(line);
-                if let Ok(mut collected) = collected.lock() {
-                    collected.push_str(&line);
-                }
-                on_line(&line);
-                if ended {
-                    break;
-                }
-            }
-        });
-        let reader = Self {
-            output,
-            writer,
-            end_marker,
-            thread: Some(thread),
+impl OutputFile {
+    /// Create the file, and return a handle to pass to the process.
+    pub(crate) fn create() -> std::io::Result<(Self, File)> {
+        let (file, path) = tempfile::NamedTempFile::new()?.into_parts();
+        // Opened separately, because a duplicated handle would share its
+        // position with `file`.
+        let writer = File::options().append(true).open(&path)?;
+        let output = Self {
+            file: Mutex::new(file),
+            _path: path,
         };
-        Ok((reader, process_writer))
+        Ok((output, writer))
     }
 
-    /// Collect everything written so far, then stop the reader.
-    pub(crate) fn finish(&mut self) {
-        if let Some(thread) = self.thread.take() {
-            // This only fails if the reader has already stopped.
-            let _ = self.writer.write_all(self.end_marker.as_bytes());
-            let _ = thread.join();
+    /// Everything written so far, up to [`OUTPUT_LIMIT`]. The last line may
+    /// still be incomplete.
+    pub(crate) fn contents(&self) -> String {
+        let mut contents = Vec::new();
+        let mut file = self.file.lock().unwrap_or_else(|error| error.into_inner());
+        let result = file.rewind().and_then(|()| {
+            (&mut *file)
+                .take(OUTPUT_LIMIT + 1)
+                .read_to_end(&mut contents)
+        });
+        let truncated = contents.len() as u64 > OUTPUT_LIMIT;
+        contents.truncate(OUTPUT_LIMIT as usize);
+        let mut contents = String::from_utf8_lossy(&contents).into_owned();
+        if truncated {
+            contents.push_str("\n[output truncated]\n");
         }
-    }
-
-    pub(crate) fn output(&self) -> String {
-        self.output.lock().map(|s| s.clone()).unwrap_or_default()
-    }
-}
-
-impl Drop for OutputReader {
-    fn drop(&mut self) {
-        self.finish();
+        if let Err(error) = result {
+            contents.push_str(&format!("\n[failed to read output: {error}]\n"));
+        }
+        contents
     }
 }
 

@@ -238,12 +238,10 @@ fn test_headless_json_output() {
     let process =
         HeadlessProcess::spawn_with_args(&["--json"]).expect("Failed to spawn with --json");
 
-    // Wait for the stdout reader thread to capture the JSON output.
-    // spawn_with_args already confirmed IPC readiness, so the JSON has been
-    // written; we just need the reader thread to catch up.
+    // IPC readiness does not imply that the JSON line has been written.
     assert!(
         poll_until(Duration::from_secs(5), Duration::from_millis(50), || {
-            (!process.stdout_output().trim().is_empty()).then_some(())
+            process.stdout_output().ends_with('\n').then_some(())
         })
         .is_some(),
         "Timed out waiting for JSON on stdout"

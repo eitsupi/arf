@@ -2,22 +2,21 @@
 //! or session file behind.
 
 use super::common::compile_fixture_in;
-use super::support::{HeadlessProcess, OutputReader};
+use super::support::{HeadlessProcess, OUTPUT_LIMIT};
 use std::ffi::OsStr;
-use std::io::Write;
 use std::time::{Duration, Instant};
 
 /// Start the failing fixture and return the reported error, after checking
 /// that the process is gone.
-fn startup_error(extra_args: &[&str], exit_early: bool, startup_timeout: Duration) -> String {
+fn startup_error(extra_args: &[&str], mode: &str, startup_timeout: Duration) -> String {
     let dir = tempfile::tempdir().expect("create temp dir");
     let program =
         compile_fixture_in("startup_failure", dir.path()).unwrap_or_else(|error| panic!("{error}"));
     let pid_file = dir.path().join("pid");
-    let mut env = vec![("STARTUP_FAILURE_PID_FILE", pid_file.to_str().unwrap())];
-    if exit_early {
-        env.push(("STARTUP_FAILURE_EXIT", "1"));
-    }
+    let env = [
+        ("STARTUP_FAILURE_PID_FILE", pid_file.to_str().unwrap()),
+        ("STARTUP_FAILURE_MODE", mode),
+    ];
     let extra_args: Vec<&OsStr> = extra_args.iter().map(OsStr::new).collect();
 
     let started = Instant::now();
@@ -33,6 +32,8 @@ fn startup_error(extra_args: &[&str], exit_early: bool, startup_timeout: Duratio
 
     let pid = std::fs::read_to_string(&pid_file)
         .unwrap_or_else(|e| panic!("fixture should record its PID: {e}; {error}"));
+    // This also ends the fixture's descendants.
+    std::fs::remove_file(&pid_file).expect("remove PID file");
     assert!(error.contains(&format!("pid {pid}")), "{error}");
     #[cfg(unix)]
     assert_reaped(pid.parse().unwrap());
@@ -51,7 +52,7 @@ fn assert_reaped(pid: u32) {
 
 #[test]
 fn startup_timeout_reaps_the_process() {
-    let error = startup_error(&[], false, Duration::from_secs(2));
+    let error = startup_error(&[], "hang", Duration::from_secs(2));
     assert!(error.starts_with("Timeout waiting"), "{error}");
     assert!(error.contains("startup failure fixture"), "{error}");
 }
@@ -59,16 +60,35 @@ fn startup_timeout_reaps_the_process() {
 /// The readiness probe hangs as well, and must not outlast the deadline.
 #[test]
 fn startup_timeout_in_polling_mode_bounds_the_probe() {
-    let error = startup_error(&["--quiet"], false, Duration::from_secs(2));
+    let error = startup_error(&["--quiet"], "hang", Duration::from_secs(2));
     assert!(error.starts_with("Timeout waiting"), "{error}");
     assert!(error.contains("probe did not finish"), "{error}");
 }
 
 #[test]
 fn early_exit_is_reported_with_its_status() {
-    let error = startup_error(&[], true, Duration::from_secs(60));
+    let error = startup_error(&[], "exit", Duration::from_secs(60));
     assert!(error.contains("exited early with exit"), "{error}");
     assert!(error.contains("startup failure fixture"), "{error}");
+}
+
+/// A descendant which keeps writing must neither delay the report nor make it
+/// grow without bounds.
+#[test]
+fn startup_timeout_ignores_descendants_flooding_the_output() {
+    let error = startup_error(&[], "flood", Duration::from_secs(2));
+    assert!(error.starts_with("Timeout waiting"), "{}", &error[..200]);
+    assert!(error.contains("startup failure fixture"));
+    assert!(error.contains("[output truncated]"));
+    assert!(error.len() < OUTPUT_LIMIT as usize + 1000);
+}
+
+/// The probe has exited, but its descendant still holds its stderr.
+#[test]
+fn startup_timeout_ignores_descendants_of_the_probe() {
+    let error = startup_error(&["--quiet"], "probe-descendant", Duration::from_secs(2));
+    assert!(error.starts_with("Timeout waiting"), "{error}");
+    assert!(error.contains("probe failure fixture"), "{error}");
 }
 
 /// Drop a real session and check that its socket and session file are gone.
@@ -123,44 +143,43 @@ fn drop_removes_the_session_of_a_busy_process() {
     });
 }
 
-/// Only the reader's own marker ends the output, not text which resembles it.
-#[test]
-fn marker_like_output_is_collected() {
-    let (mut reader, mut writer) = OutputReader::start(|_| {}).expect("start reader");
-    let output = "before\n\0end of headless process output\0\nafter";
-    writer.write_all(output.as_bytes()).expect("write output");
-    reader.finish();
-    assert_eq!(reader.output(), output);
+/// Kill a real session, let `replace` change its session file, stop the
+/// process and return whether the file still exists.
+fn session_file_survives(replace: impl FnOnce(&mut serde_json::Value)) -> bool {
+    let sessions = tempfile::tempdir().expect("create sessions dir");
+    let mut process = HeadlessProcess::spawn_with_sessions_dir(sessions.path().to_str().unwrap())
+        .expect("Failed to spawn headless");
+    process.child.kill().expect("kill headless");
+    process.child.wait().expect("reap headless");
+    let path = sessions.path().join(format!("{}.json", process.pid));
+    let contents = std::fs::read(&path).expect("read session file");
+    let mut session = serde_json::from_slice(&contents).expect("parse session file");
+    replace(&mut session);
+    std::fs::write(&path, session.to_string()).expect("replace session file");
+
+    process.stop();
+    let survived = path.exists();
+
+    // Whatever appears after the first stop belongs to someone else.
+    std::fs::write(&path, contents).expect("write session file");
+    drop(process);
+    assert!(path.exists(), "a repeated stop removed the session file");
+    survived
 }
 
-/// A descendant which keeps the output pipes open must not keep the readers,
-/// and with them the drop, waiting.
-#[cfg(unix)]
 #[test]
-fn drop_does_not_wait_for_descendants_holding_the_output() {
-    let dir = tempfile::tempdir().expect("create temp dir");
-    let pid_file = dir.path().join("pid");
-    let process = HeadlessProcess::spawn().expect("Failed to spawn headless");
-    let code = format!(
-        r#"system2("sh", c("-c", shQuote("echo $$ > '{}'; exec sleep 60")), wait = FALSE)"#,
-        pid_file.display()
-    );
-    let result = process.ipc_eval(&code).expect("ipc eval should run");
-    assert!(result.success, "{}", result.stderr);
-    let descendant =
-        super::common::poll_until(Duration::from_secs(10), Duration::from_millis(20), || {
-            std::fs::read_to_string(&pid_file).ok()?.trim().parse().ok()
-        })
-        .map(nix::unistd::Pid::from_raw)
-        .expect("descendant should start");
-
-    let started = Instant::now();
-    drop(process);
-    let elapsed = started.elapsed();
-
-    nix::sys::signal::kill(descendant, nix::sys::signal::Signal::SIGKILL)
-        .expect("descendant should have outlived the headless process");
-    assert!(elapsed < Duration::from_secs(20), "drop took {elapsed:?}");
+fn only_the_own_session_file_is_removed() {
+    assert!(!session_file_survives(|_| {}), "own file was kept");
+    for (key, value) in [
+        ("pid", serde_json::json!(1)),
+        ("started_at", serde_json::json!("2020-01-01T00:00:00+00:00")),
+        ("started_at", serde_json::json!("2100-01-01T00:00:00+00:00")),
+    ] {
+        assert!(
+            session_file_survives(|session| session[key] = value.clone()),
+            "file with {key} {value} was removed"
+        );
+    }
 }
 
 #[cfg(unix)]

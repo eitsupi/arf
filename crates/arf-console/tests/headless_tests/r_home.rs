@@ -40,7 +40,7 @@ fn test_headless_json_reports_runtime_r_home_in_path_mode() {
         poll_until(
             std::time::Duration::from_secs(15),
             std::time::Duration::from_millis(50),
-            || (!process.stdout_output().trim().is_empty()).then_some(())
+            || process.stdout_output().ends_with('\n').then_some(())
         )
         .is_some(),
         "Timed out waiting for JSON on stdout. stderr: {}",
