@@ -11,7 +11,7 @@
 use crate::common::poll_until;
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{Read, Seek};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Mutex;
@@ -112,16 +112,14 @@ pub(crate) fn run_ipc_command_with_env(
 /// while startup is failing, stops and reaps the process and removes the
 /// socket and session file the process could not remove itself.
 pub(crate) struct HeadlessProcess {
-    pub(crate) child: Child,
+    /// Only reaped by `try_wait` and `kill`, which keep `status` up to date.
+    child: Child,
+    /// Set once the process has been reaped.
+    status: Option<ExitStatus>,
     pub(crate) pid: u32,
     env_overrides: Vec<(String, String)>,
-    /// Lower bound for `started_at` in a session file of this process.
-    spawned_at: jiff::Timestamp,
-    stopped: bool,
-    /// Socket named in the session file. Remembered because any `arf ipc`
-    /// command may prune that file as soon as the process is dead.
-    #[cfg(unix)]
-    socket: Option<OwnedSocket>,
+    /// Set once the process has written its session file.
+    session: Option<OwnedSession>,
     /// Status messages and visible eval errors.
     stderr: OutputFile,
     /// Visible eval output.
@@ -259,7 +257,6 @@ impl HeadlessProcess {
 
         #[cfg(unix)]
         ensure_shared_socket_dir();
-        let spawned_at = jiff::Timestamp::now();
         let child = cmd
             .spawn()
             .map_err(|e| format!("Failed to spawn arf headless: {e}"))?;
@@ -271,10 +268,8 @@ impl HeadlessProcess {
                 .iter()
                 .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
                 .collect(),
-            spawned_at,
-            stopped: false,
-            #[cfg(unix)]
-            socket: None,
+            status: None,
+            session: None,
             stderr,
             stdout,
         };
@@ -296,8 +291,7 @@ impl HeadlessProcess {
                 process.stderr_output()
             ));
         }
-        #[cfg(unix)]
-        process.remember_socket();
+        process.remember_session();
         Ok(process)
     }
 
@@ -340,7 +334,11 @@ impl HeadlessProcess {
             }
             match self.probe(program, remaining) {
                 Ok(()) => return Ok(()),
-                Err(error) => last_probe_error = error,
+                // A probe cut short by the deadline says less than its predecessor.
+                Err(error) if last_probe_error.is_empty() || started.elapsed() < timeout => {
+                    last_probe_error = error;
+                }
+                Err(_) => {}
             }
             thread::sleep(Duration::from_millis(100));
         }
@@ -384,31 +382,41 @@ impl HeadlessProcess {
     }
 
     fn check_not_exited(&mut self) -> Result<(), String> {
-        match self.child.try_wait() {
+        match self.try_wait() {
             Ok(Some(status)) => Err(format!("Headless process exited early with {status}")),
             _ => Ok(()),
         }
     }
 
     /// Stop and reap the process, then clean up whatever it left behind.
-    ///
-    /// Only the first call has an effect. Later on, nothing at the paths used
-    /// by the process can be its own.
+    /// Repeated calls have no effect.
     pub(crate) fn stop(&mut self) {
-        if std::mem::replace(&mut self.stopped, true) {
-            return;
-        }
-        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+        if !matches!(self.try_wait(), Ok(Some(_))) {
             #[cfg(unix)]
-            {
-                self.remember_socket();
-                self.terminate_gracefully();
-            }
-            // Both are no-ops for a child which has already been reaped.
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+            self.terminate_gracefully();
+            self.kill();
         }
-        self.remove_leftovers();
+        if let Some(session) = self.session.take() {
+            session.remove();
+        }
+    }
+
+    /// Kill and reap the process, unless it has been reaped already.
+    pub(crate) fn kill(&mut self) {
+        if self.status.is_none() {
+            let _ = self.child.kill();
+            self.remember_session();
+            self.status = self.child.wait().ok();
+        }
+    }
+
+    /// Reap the process if it has exited, and return its status.
+    pub(crate) fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
+        if self.status.is_none() {
+            self.remember_session();
+            self.status = self.child.try_wait()?;
+        }
+        Ok(self.status)
     }
 
     /// Let arf run its own shutdown, which removes its socket and session file.
@@ -420,7 +428,7 @@ impl HeadlessProcess {
         // The child has not been reaped, so the PID cannot have been reused.
         if kill(nix::unistd::Pid::from_raw(self.pid as i32), Signal::SIGTERM).is_ok() {
             poll_until(GRACEFUL_STOP_TIMEOUT, Duration::from_millis(10), || {
-                self.child.try_wait().ok().flatten()
+                self.try_wait().ok().flatten()
             });
         }
     }
@@ -441,48 +449,16 @@ impl HeadlessProcess {
         Some(sessions_dir.join(format!("{}.json", self.pid)))
     }
 
-    /// Read the session file, if this process wrote it. A file which another
-    /// process with the same PID wrote has a `started_at` before this process
-    /// was spawned, or after it was reaped.
-    fn owned_session(&self) -> Option<(PathBuf, serde_json::Value)> {
-        let path = self.session_file()?;
-        let session: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
-        let started_at: jiff::Timestamp = session["started_at"].as_str()?.parse().ok()?;
-        let owned = session["pid"] == self.pid
-            && (self.spawned_at..=jiff::Timestamp::now()).contains(&started_at);
-        owned.then_some((path, session))
-    }
-
-    #[cfg(unix)]
-    fn remember_socket(&mut self) {
-        let socket = self
-            .owned_session()
-            .and_then(|(_, session)| OwnedSocket::new(session["socket_path"].as_str()?.into()));
-        if socket.is_some() {
-            self.socket = socket;
-        }
-    }
-
-    /// Remove the socket and session file of a process which could not do so
-    /// itself. The process must have been reaped.
-    fn remove_leftovers(&self) {
-        #[cfg(unix)]
-        {
-            use nix::errno::Errno;
-
-            if let Some(socket) = &self.socket {
-                socket.remove();
-            }
-            // Leave the file alone in case another process got the same PID.
-            let pid = nix::unistd::Pid::from_raw(self.pid as i32);
-            if nix::sys::signal::kill(pid, None) != Err(Errno::ESRCH) {
-                return;
-            }
-        }
-        // On Windows the open handle in `child` prevents reuse of the PID.
-        if let Some((path, _)) = self.owned_session() {
-            let _ = std::fs::remove_file(path);
+    /// Identify the files to remove. Only valid until the process is reaped,
+    /// because another process may get its PID afterwards.
+    ///
+    /// Keeps the last known ones if the session file is gone.
+    fn remember_session(&mut self) {
+        let session = self
+            .session_file()
+            .and_then(|path| OwnedSession::new(path, self.pid));
+        if session.is_some() {
+            self.session = session;
         }
     }
 
@@ -701,7 +677,7 @@ impl HeadlessProcess {
     pub(crate) fn wait_for_exit(&mut self, timeout: Duration) -> Result<ExitStatus, String> {
         let start = std::time::Instant::now();
         loop {
-            match self.child.try_wait() {
+            match self.try_wait() {
                 Ok(Some(status)) => return Ok(status),
                 Ok(None) => {
                     if start.elapsed() > timeout {
@@ -777,26 +753,68 @@ impl OutputFile {
         Ok((output, writer))
     }
 
-    /// Everything written so far, up to [`OUTPUT_LIMIT`]. The last line may
-    /// still be incomplete.
+    /// Everything written so far, without the middle part if that exceeds
+    /// [`OUTPUT_LIMIT`]. The last line may still be incomplete.
     pub(crate) fn contents(&self) -> String {
-        let mut contents = Vec::new();
         let mut file = self.file.lock().unwrap_or_else(|error| error.into_inner());
-        let result = file.rewind().and_then(|()| {
-            (&mut *file)
-                .take(OUTPUT_LIMIT + 1)
-                .read_to_end(&mut contents)
-        });
-        let truncated = contents.len() as u64 > OUTPUT_LIMIT;
-        contents.truncate(OUTPUT_LIMIT as usize);
-        let mut contents = String::from_utf8_lossy(&contents).into_owned();
-        if truncated {
-            contents.push_str("\n[output truncated]\n");
+        Self::read_bounded(&mut file)
+            .unwrap_or_else(|error| format!("[failed to read output: {error}]\n"))
+    }
+
+    fn read_bounded(file: &mut File) -> std::io::Result<String> {
+        let length = file.metadata()?.len();
+        let mut read = |start, length| {
+            let mut part = Vec::new();
+            file.seek(SeekFrom::Start(start))?;
+            file.take(length).read_to_end(&mut part)?;
+            std::io::Result::Ok(String::from_utf8_lossy(&part).into_owned())
+        };
+        if length <= OUTPUT_LIMIT {
+            return read(0, length);
         }
-        if let Err(error) = result {
-            contents.push_str(&format!("\n[failed to read output: {error}]\n"));
+        let half = OUTPUT_LIMIT / 2;
+        let start = read(0, half)?;
+        let end = read(length - half, half)?;
+        Ok(format!("{start}\n[output truncated]\n{end}"))
+    }
+}
+
+/// The session file of a process and the socket named in it.
+struct OwnedSession {
+    path: PathBuf,
+    pid: u32,
+    started_at: String,
+    #[cfg(unix)]
+    socket: Option<OwnedSocket>,
+}
+
+impl OwnedSession {
+    fn new(path: PathBuf, pid: u32) -> Option<Self> {
+        let session: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+        if session["pid"] != pid {
+            return None;
         }
-        contents
+        Some(Self {
+            pid,
+            started_at: session["started_at"].as_str()?.to_string(),
+            #[cfg(unix)]
+            socket: OwnedSocket::new(session["socket_path"].as_str()?.into()),
+            path,
+        })
+    }
+
+    /// Remove both files, unless another process has replaced them.
+    fn remove(&self) {
+        #[cfg(unix)]
+        if let Some(socket) = &self.socket {
+            socket.remove();
+        }
+        if Self::new(self.path.clone(), self.pid)
+            .is_some_and(|current| current.started_at == self.started_at)
+        {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 

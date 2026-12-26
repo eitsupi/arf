@@ -2,8 +2,9 @@
 //! or session file behind.
 
 use super::common::compile_fixture_in;
-use super::support::{HeadlessProcess, OUTPUT_LIMIT};
+use super::support::{HeadlessProcess, OUTPUT_LIMIT, OutputFile};
 use std::ffi::OsStr;
+use std::io::Write;
 use std::time::{Duration, Instant};
 
 /// Start the failing fixture and return the reported error, after checking
@@ -83,6 +84,22 @@ fn startup_timeout_ignores_descendants_flooding_the_output() {
     assert!(error.len() < OUTPUT_LIMIT as usize + 1000);
 }
 
+/// The readiness message must be found however much precedes it.
+#[test]
+fn long_output_keeps_its_start_and_end() {
+    let (output, mut writer) = OutputFile::create().expect("create output file");
+    writer.write_all(b"first\n").expect("write start");
+    writer
+        .write_all(&vec![b'x'; 2 * OUTPUT_LIMIT as usize])
+        .expect("write middle");
+    writer.write_all(b"\nlast\n").expect("write end");
+
+    let contents = output.contents();
+    assert!(contents.starts_with("first\n"));
+    assert!(contents.ends_with("\nlast\n"));
+    assert!(contents.len() < OUTPUT_LIMIT as usize + 100);
+}
+
 /// The probe has exited, but its descendant still holds its stderr.
 #[test]
 fn startup_timeout_ignores_descendants_of_the_probe() {
@@ -149,8 +166,7 @@ fn session_file_survives(replace: impl FnOnce(&mut serde_json::Value)) -> bool {
     let sessions = tempfile::tempdir().expect("create sessions dir");
     let mut process = HeadlessProcess::spawn_with_sessions_dir(sessions.path().to_str().unwrap())
         .expect("Failed to spawn headless");
-    process.child.kill().expect("kill headless");
-    process.child.wait().expect("reap headless");
+    process.kill();
     let path = sessions.path().join(format!("{}.json", process.pid));
     let contents = std::fs::read(&path).expect("read session file");
     let mut session = serde_json::from_slice(&contents).expect("parse session file");

@@ -321,7 +321,7 @@ fn assert_signal_graceful_shutdown(signal: nix::sys::signal::Signal) {
             );
         }
         // Fail fast if the process has already exited
-        if let Ok(Some(status)) = process.child.try_wait() {
+        if let Ok(Some(status)) = process.try_wait() {
             panic!(
                 "Headless process exited early with {status}.\nServer output:\n{}",
                 process.server_output()
@@ -407,7 +407,7 @@ fn test_headless_ctrlc_shutdown() {
                 process.server_output()
             );
         }
-        if let Ok(Some(status)) = process.child.try_wait() {
+        if let Ok(Some(status)) = process.try_wait() {
             panic!(
                 "Headless process exited early with {status}.\nServer output:\n{}",
                 process.server_output()
