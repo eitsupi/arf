@@ -84,20 +84,24 @@ fn startup_timeout_ignores_descendants_flooding_the_output() {
     assert!(error.len() < OUTPUT_LIMIT as usize + 1000);
 }
 
-/// The readiness message must be found however much precedes it.
 #[test]
-fn long_output_keeps_its_start_and_end() {
+fn long_output_is_shortened_but_scanned_completely() {
     let (output, mut writer) = OutputFile::create().expect("create output file");
-    writer.write_all(b"first\n").expect("write start");
-    writer
-        .write_all(&vec![b'x'; 2 * OUTPUT_LIMIT as usize])
-        .expect("write middle");
-    writer.write_all(b"\nlast\n").expect("write end");
+    let filler = vec![b'x'; OUTPUT_LIMIT as usize - 10];
+    // The message spans the first two parts which are scanned.
+    for part in [b"first\n", &filler[..], b"message", &filler, b"\nlast\n"] {
+        writer.write_all(part).expect("write output");
+    }
 
     let contents = output.contents();
     assert!(contents.starts_with("first\n"));
     assert!(contents.ends_with("\nlast\n"));
+    assert!(!contents.contains("message"));
     assert!(contents.len() < OUTPUT_LIMIT as usize + 100);
+
+    let mut position = 0;
+    assert!(!output.scan_for("message", &mut position));
+    assert!(output.scan_for("message", &mut position));
 }
 
 /// The probe has exited, but its descendant still holds its stderr.

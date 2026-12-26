@@ -295,15 +295,15 @@ impl HeadlessProcess {
         Ok(process)
     }
 
-    /// Wait until the complete readiness message has been written to stderr.
+    /// Wait until the readiness message has been written to stderr.
     fn wait_for_ready_message(&mut self, timeout: Duration) -> Result<(), String> {
         let started = Instant::now();
+        let mut position = 0;
         loop {
-            let ready = self
-                .stderr_output()
-                .split_inclusive('\n')
-                .any(|line| line.contains("IPC server listening on:") && line.ends_with('\n'));
-            if ready {
+            if self
+                .stderr
+                .scan_for("IPC server listening on:", &mut position)
+            {
                 return Ok(());
             }
             self.check_not_exited()?;
@@ -764,10 +764,8 @@ impl OutputFile {
     fn read_bounded(file: &mut File) -> std::io::Result<String> {
         let length = file.metadata()?.len();
         let mut read = |start, length| {
-            let mut part = Vec::new();
-            file.seek(SeekFrom::Start(start))?;
-            file.take(length).read_to_end(&mut part)?;
-            std::io::Result::Ok(String::from_utf8_lossy(&part).into_owned())
+            Self::read_part(file, start, length)
+                .map(|part| String::from_utf8_lossy(&part).into_owned())
         };
         if length <= OUTPUT_LIMIT {
             return read(0, length);
@@ -776,6 +774,24 @@ impl OutputFile {
         let start = read(0, half)?;
         let end = read(length - half, half)?;
         Ok(format!("{start}\n[output truncated]\n{end}"))
+    }
+
+    fn read_part(file: &mut File, start: u64, length: u64) -> std::io::Result<Vec<u8>> {
+        let mut part = Vec::new();
+        file.seek(SeekFrom::Start(start))?;
+        file.take(length).read_to_end(&mut part)?;
+        Ok(part)
+    }
+
+    /// Look for `text` in the next part of the output, and advance `position`
+    /// for the next call. Unlike [`Self::contents`], this skips nothing.
+    pub(crate) fn scan_for(&self, text: &str, position: &mut u64) -> bool {
+        let mut file = self.file.lock().unwrap_or_else(|error| error.into_inner());
+        let part = Self::read_part(&mut file, *position, OUTPUT_LIMIT).unwrap_or_default();
+        // Text at the end of this part may continue in the next one.
+        *position += part.len().saturating_sub(text.len() - 1) as u64;
+        part.windows(text.len())
+            .any(|window| window == text.as_bytes())
     }
 }
 
