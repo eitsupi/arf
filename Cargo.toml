@@ -62,7 +62,7 @@ rusqlite = { version = "0.41.1", features = ["bundled"] }
 anyhow = "1.0"
 base64 = "0.23"
 encoding_rs = "0.8"
-htmd = "0.7"
+htmd = "0.8"
 jiff = "1.1.1"
 env_logger = "0.11"
 gethostname = "1.1"
