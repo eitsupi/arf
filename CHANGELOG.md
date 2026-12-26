@@ -4,11 +4,11 @@
 
 ### Changed
 
-- In vi insert mode, `Esc` now closes an open menu first and leaves insert mode on the second press. In Emacs mode, `Ctrl+G` closes an open menu. Both undo any text the menu filled in before you chose an entry.
+- In vi insert mode, `Esc` now closes an open menu first and leaves insert mode on the second press. In Emacs mode, `Ctrl+G` closes an open menu. Both undo any text the menu filled in before you chose an entry (#582).
 
 ### Fixed
 
-- arf now exits when its terminal disappears while it waits for input, instead of using a full CPU core indefinitely. In rare cases it can still keep running.
+- arf now exits when its terminal disappears while it waits for input, instead of using a full CPU core indefinitely. In rare cases it can still keep running (#582).
 
 ## [0.7.4] - 2026-12-19
 
