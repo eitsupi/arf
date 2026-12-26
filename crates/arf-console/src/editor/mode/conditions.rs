@@ -254,6 +254,10 @@ impl<E: EditMode> EditMode for ConditionalEditMode<E> {
     fn edit_mode(&self) -> PromptEditMode {
         self.inner.edit_mode()
     }
+
+    fn set_menu_open(&mut self, open: bool) {
+        self.inner.set_menu_open(open);
+    }
 }
 
 /// Check if a ReedlineEvent represents a character insertion.
