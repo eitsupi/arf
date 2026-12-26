@@ -6,6 +6,7 @@ on:
       - .github/workflows/check.yml
       - crates/**
       - Cargo.*
+      - rust-toolchain.toml
       - "!**/*.md"
   push:
     branches:
@@ -14,6 +15,7 @@ on:
       - .github/workflows/check.yml
       - crates/**
       - Cargo.*
+      - rust-toolchain.toml
       - "!**/*.md"
   workflow_dispatch:
 
@@ -31,7 +33,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run cargo fmt
         run: |
-          rustup component add rustfmt
           cargo fmt \
             --all \
             --check
@@ -55,7 +56,6 @@ jobs:
       - name: Run cargo clippy
         shell: bash
         run: |
-          rustup component add clippy
           cargo clippy \
             --all-targets \
             --all-features \
