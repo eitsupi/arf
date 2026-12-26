@@ -1,7 +1,7 @@
 //! Tests for the harness itself: no failure path may leave a process, socket
 //! or session file behind.
 
-use super::common::{compile_fixture, write_executable};
+use super::common::compile_fixture_in;
 use super::support::HeadlessProcess;
 use std::ffi::OsStr;
 use std::time::{Duration, Instant};
@@ -10,11 +10,8 @@ use std::time::{Duration, Instant};
 /// that the process is gone.
 fn startup_error(extra_args: &[&str], exit_early: bool, startup_timeout: Duration) -> String {
     let dir = tempfile::tempdir().expect("create temp dir");
-    let program = dir
-        .path()
-        .join(format!("startup_failure{}", std::env::consts::EXE_SUFFIX));
-    let fixture = compile_fixture("startup_failure").unwrap_or_else(|error| panic!("{error}"));
-    write_executable(&program, fixture).expect("write fixture");
+    let program =
+        compile_fixture_in("startup_failure", dir.path()).unwrap_or_else(|error| panic!("{error}"));
     let pid_file = dir.path().join("pid");
     let mut env = vec![("STARTUP_FAILURE_PID_FILE", pid_file.to_str().unwrap())];
     if exit_early {
@@ -33,7 +30,8 @@ fn startup_error(extra_args: &[&str], exit_early: bool, startup_timeout: Duratio
         started.elapsed()
     );
 
-    let pid = std::fs::read_to_string(&pid_file).expect("fixture should record its PID");
+    let pid = std::fs::read_to_string(&pid_file)
+        .unwrap_or_else(|e| panic!("fixture should record its PID: {e}; {error}"));
     assert!(error.contains(&format!("pid {pid}")), "{error}");
     #[cfg(unix)]
     assert_reaped(pid.parse().unwrap());

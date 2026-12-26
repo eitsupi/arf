@@ -260,6 +260,8 @@ impl HeadlessProcess {
             cmd.creation_flags(flags);
         }
 
+        #[cfg(unix)]
+        ensure_shared_socket_dir();
         let child = cmd
             .spawn()
             .map_err(|e| format!("Failed to spawn arf headless: {e}"))?;
@@ -724,6 +726,23 @@ impl HeadlessProcess {
 impl Drop for HeadlessProcess {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// Create the socket directory shared by all sessions, if there is one.
+///
+/// A session which had to create the directory removes it on exit when it is
+/// empty. Another session starting at that moment then fails to bind its
+/// socket, so no session under test may be the one to create it.
+#[cfg(unix)]
+fn ensure_shared_socket_dir() {
+    use std::os::unix::fs::DirBuilderExt;
+
+    if let Some(runtime_dir) = dirs::runtime_dir() {
+        // Usually it exists already. arf reports any other problem itself.
+        let _ = std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(runtime_dir.join("arf"));
     }
 }
 
