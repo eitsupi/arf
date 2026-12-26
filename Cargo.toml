@@ -26,7 +26,7 @@ ratatui = { version = "0.30", default-features = false, features = ["crossterm"]
 # NOTE: reedline and rusqlite share the `links = "sqlite3"` native library (via
 # libsqlite3-sys) and must be upgraded together in lockstep, or Cargo's
 # dependency resolution fails.
-reedline = { version = "0.53", features = ["sqlite"] }
+reedline = { version = "0.54", features = ["sqlite"] }
 
 # Configuration
 dirs = "7.0"
@@ -56,7 +56,7 @@ usage-rs = { version = "7.6.0", features = ["completions"] }
 
 # Database
 # NOTE: must be upgraded together with reedline; see the comment there.
-rusqlite = { version = "0.41.1", features = ["bundled"] }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
 
 # Utilities
 anyhow = "1.0"

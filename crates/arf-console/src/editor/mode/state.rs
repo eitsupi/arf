@@ -182,7 +182,11 @@ impl EditorState {
             {
                 self.uncertain = true;
             }
-            // Menu events, etc. don't change buffer state
+            // Closing a menu this way also undoes a partial completion.
+            ReedlineEvent::MenuCancel => {
+                self.uncertain = true;
+            }
+            // Other menu events, etc. don't change buffer state
             _ => {}
         }
     }

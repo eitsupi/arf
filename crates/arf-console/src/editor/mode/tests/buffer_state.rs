@@ -179,3 +179,18 @@ fn test_history_page_events_set_uncertain() {
         assert!(state.uncertain, "{event:?}");
     }
 }
+
+#[test]
+fn test_menu_cancel_sets_uncertain() {
+    let mut state = EditorState::new();
+    state.update_from_event(&ReedlineEvent::Edit(vec![EditCommand::InsertString(
+        "print".to_string(),
+    )]));
+
+    state.update_from_event(&ReedlineEvent::Multiple(vec![
+        ReedlineEvent::MenuCancel,
+        ReedlineEvent::Repaint,
+    ]));
+
+    assert!(state.uncertain);
+}

@@ -137,3 +137,35 @@ fn completion_does_not_force_promises() -> Result<()> {
     }
     Ok(())
 }
+
+/// In vi insert mode, Esc over the completion menu closes the menu and stays in
+/// insert mode, so typing can continue.
+#[test]
+fn vi_escape_closes_completion_menu_and_stays_in_insert_mode() -> Result<()> {
+    let builder = Terminal::builder("vi-escape-completion-menu")
+        .config(format!(
+            r#"{DEFAULT_CONFIG}
+[prompt.vi.symbol]
+insert = ""
+normal = ""
+
+[editor]
+mode = "vi"
+"#
+        ))
+        .args(["--no-banner", "--no-auto-match"]);
+    run_case_with(builder, |terminal| {
+        terminal.wait_for_first_prompt()?;
+        terminal.write("Sys.ti")?;
+        terminal.key("Tab")?;
+        terminal.wait_for("completion menu opens", |state, _| {
+            state.text.contains("Sys.timezone")
+        })?;
+        terminal.key("Escape")?;
+        terminal.wait_for("completion menu closes", |state, line| {
+            !state.text.contains("Sys.timezone") && line.contains("Sys.ti")
+        })?;
+        terminal.submit("me() > 0", "[1] TRUE", PROMPT)?;
+        terminal.quit()
+    })
+}
