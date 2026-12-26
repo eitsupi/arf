@@ -124,6 +124,36 @@ fn drop_removes_the_session_of_a_busy_process() {
     });
 }
 
+/// A descendant which keeps the output pipes open must not keep the readers,
+/// and with them the drop, waiting.
+#[cfg(unix)]
+#[test]
+fn drop_does_not_wait_for_descendants_holding_the_output() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let pid_file = dir.path().join("pid");
+    let process = HeadlessProcess::spawn().expect("Failed to spawn headless");
+    let code = format!(
+        r#"system2("sh", c("-c", shQuote("echo $$ > '{}'; exec sleep 60")), wait = FALSE)"#,
+        pid_file.display()
+    );
+    let result = process.ipc_eval(&code).expect("ipc eval should run");
+    assert!(result.success, "{}", result.stderr);
+    let descendant =
+        super::common::poll_until(Duration::from_secs(10), Duration::from_millis(20), || {
+            std::fs::read_to_string(&pid_file).ok()?.trim().parse().ok()
+        })
+        .map(nix::unistd::Pid::from_raw)
+        .expect("descendant should start");
+
+    let started = Instant::now();
+    drop(process);
+    let elapsed = started.elapsed();
+
+    nix::sys::signal::kill(descendant, nix::sys::signal::Signal::SIGKILL)
+        .expect("descendant should have outlived the headless process");
+    assert!(elapsed < Duration::from_secs(20), "drop took {elapsed:?}");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_replaced_socket_is_not_removed() {

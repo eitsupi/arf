@@ -10,10 +10,9 @@
 
 use crate::common::poll_until;
 use std::ffi::OsStr;
-use std::io::{BufRead, Read};
+use std::io::{BufRead, PipeWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -27,10 +26,6 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 /// fallback.
 #[cfg(unix)]
 const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(2);
-
-/// How long to wait for the output readers once the process is gone. A
-/// descendant which inherited the pipes can keep them open indefinitely.
-const READER_STOP_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Parse JSON from an IPC output, including stdout/stderr in the panic
 /// message on failure for easier debugging.
@@ -116,17 +111,14 @@ pub(crate) struct HeadlessProcess {
     pub(crate) child: Child,
     pub(crate) pid: u32,
     env_overrides: Vec<(String, String)>,
-    readers: Vec<thread::JoinHandle<()>>,
-    /// Tells readers that outlive the process to stop at the next line.
-    abandon_readers: Arc<AtomicBool>,
     /// Socket named in the session file. Remembered because any `arf ipc`
     /// command may prune that file as soon as the process is dead.
     #[cfg(unix)]
     socket: Option<OwnedSocket>,
-    /// Collected stderr from the headless process (status messages, visible eval errors).
-    stderr_output: Arc<Mutex<String>>,
-    /// Collected stdout from the headless process (visible eval output).
-    stdout_output: Arc<Mutex<String>>,
+    /// Status messages and visible eval errors.
+    stderr: OutputReader,
+    /// Visible eval output.
+    stdout: OutputReader,
 }
 
 impl HeadlessProcess {
@@ -244,9 +236,23 @@ impl HeadlessProcess {
         if let Some(current_dir) = current_dir {
             cmd.current_dir(current_dir);
         }
+
+        // Channel to signal IPC readiness (used when stderr is available)
+        let (ready_tx, ready_rx) = mpsc::channel::<()>();
+        let mut ready_tx = Some(ready_tx);
+        let (stderr, stderr_pipe) = OutputReader::start(move |line| {
+            if line.contains("IPC server listening on:")
+                && let Some(tx) = ready_tx.take()
+            {
+                let _ = tx.send(());
+            }
+        })
+        .map_err(|e| format!("Failed to create stderr pipe: {e}"))?;
+        let (stdout, stdout_pipe) = OutputReader::start(|_| {})
+            .map_err(|e| format!("Failed to create stdout pipe: {e}"))?;
         cmd.stdin(Stdio::null());
-        cmd.stdout(Stdio::piped());
-        cmd.stderr(Stdio::piped());
+        cmd.stdout(stdout_pipe);
+        cmd.stderr(stderr_pipe);
 
         #[cfg(windows)]
         if let Some(flags) = creation_flags {
@@ -254,12 +260,9 @@ impl HeadlessProcess {
             cmd.creation_flags(flags);
         }
 
-        let mut child = cmd
+        let child = cmd
             .spawn()
             .map_err(|e| format!("Failed to spawn arf headless: {e}"))?;
-        let stderr = child.stderr.take();
-        let stdout = child.stdout.take();
-
         // Take ownership before anything else can fail or panic.
         let mut process = HeadlessProcess {
             pid: child.id(),
@@ -268,36 +271,11 @@ impl HeadlessProcess {
                 .iter()
                 .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
                 .collect(),
-            readers: Vec::new(),
-            abandon_readers: Arc::new(AtomicBool::new(false)),
             #[cfg(unix)]
             socket: None,
-            stderr_output: Arc::new(Mutex::new(String::new())),
-            stdout_output: Arc::new(Mutex::new(String::new())),
+            stderr,
+            stdout,
         };
-
-        // Channel to signal IPC readiness (used when stderr is available)
-        let (ready_tx, ready_rx) = mpsc::channel::<()>();
-        let mut ready_tx = Some(ready_tx);
-        process.readers.push(spawn_reader(
-            stderr.expect("stderr should be piped"),
-            Arc::clone(&process.stderr_output),
-            Arc::clone(&process.abandon_readers),
-            move |line| {
-                if line.contains("IPC server listening on:")
-                    && let Some(tx) = ready_tx.take()
-                {
-                    let _ = tx.send(());
-                }
-            },
-        ));
-        // Visible eval output goes to stdout
-        process.readers.push(spawn_reader(
-            stdout.expect("stdout should be piped"),
-            Arc::clone(&process.stdout_output),
-            Arc::clone(&process.abandon_readers),
-            |_| {},
-        ));
 
         let started = Instant::now();
         let ready = if poll_for_readiness {
@@ -334,13 +312,7 @@ impl HeadlessProcess {
                 Ok(()) => return Ok(()),
                 Err(RecvTimeoutError::Timeout) => self.check_not_exited()?,
                 Err(RecvTimeoutError::Disconnected) => {
-                    // stderr reaches EOF slightly before the exit status is
-                    // available.
-                    return Err(match self.wait_for_exit(Duration::from_secs(1)) {
-                        Ok(status) => format!("Headless process exited early with {status}"),
-                        Err(_) => "Headless process closed stderr before the IPC server started"
-                            .to_string(),
-                    });
+                    return Err("Failed to read stderr of the headless process".to_string());
                 }
             }
             if started.elapsed() >= timeout {
@@ -435,7 +407,8 @@ impl HeadlessProcess {
             let _ = self.child.kill();
             let _ = self.child.wait();
         }
-        self.stop_readers();
+        self.stderr.finish();
+        self.stdout.finish();
         self.remove_leftovers();
     }
 
@@ -450,24 +423,6 @@ impl HeadlessProcess {
             poll_until(GRACEFUL_STOP_TIMEOUT, Duration::from_millis(10), || {
                 self.child.try_wait().ok().flatten()
             });
-        }
-    }
-
-    /// Join the readers, which normally end at EOF once the process is gone.
-    fn stop_readers(&mut self) {
-        let finished = poll_until(READER_STOP_TIMEOUT, Duration::from_millis(5), || {
-            self.readers
-                .iter()
-                .all(thread::JoinHandle::is_finished)
-                .then_some(())
-        });
-        if finished.is_none() {
-            self.abandon_readers.store(true, Ordering::Relaxed);
-        }
-        for reader in self.readers.drain(..) {
-            if reader.is_finished() {
-                let _ = reader.join();
-            }
         }
     }
 
@@ -752,18 +707,12 @@ impl HeadlessProcess {
 
     /// Get the headless process's stderr output collected so far.
     pub(crate) fn stderr_output(&self) -> String {
-        self.stderr_output
-            .lock()
-            .map(|s| s.clone())
-            .unwrap_or_default()
+        self.stderr.output()
     }
 
     /// Get the headless process's stdout output collected so far.
     pub(crate) fn stdout_output(&self) -> String {
-        self.stdout_output
-            .lock()
-            .map(|s| s.clone())
-            .unwrap_or_default()
+        self.stdout.output()
     }
 
     /// Get all output (stdout + stderr) from the headless process.
@@ -778,31 +727,77 @@ impl Drop for HeadlessProcess {
     }
 }
 
-/// Collect `pipe` into `output` line by line until EOF. Invalid UTF-8 is
-/// replaced rather than ending the reader, which would close the pipe.
-fn spawn_reader(
-    pipe: impl Read + Send + 'static,
+/// Collects what a process writes to a pipe.
+///
+/// The pipe need not reach EOF when the process exits, because a descendant
+/// may have inherited it. Keeping a write end allows ending the output with a
+/// marker instead, so that the reader thread can always be joined.
+struct OutputReader {
     output: Arc<Mutex<String>>,
-    abandon: Arc<AtomicBool>,
-    mut on_line: impl FnMut(&str) + Send + 'static,
-) -> thread::JoinHandle<()> {
-    thread::spawn(move || {
-        let mut reader = std::io::BufReader::new(pipe);
-        let mut buf = Vec::new();
-        while !abandon.load(Ordering::Relaxed) {
-            buf.clear();
-            match reader.read_until(b'\n', &mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {
-                    let line = String::from_utf8_lossy(&buf);
-                    if let Ok(mut output) = output.lock() {
-                        output.push_str(&line);
-                    }
-                    on_line(&line);
+    writer: PipeWriter,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl OutputReader {
+    const END_MARKER: &[u8] = b"\0end of headless process output\0\n";
+
+    /// Start reading, and return the write end to pass to the process.
+    fn start(
+        mut on_line: impl FnMut(&str) + Send + 'static,
+    ) -> std::io::Result<(Self, PipeWriter)> {
+        let (pipe, writer) = std::io::pipe()?;
+        let process_writer = writer.try_clone()?;
+        let output = Arc::new(Mutex::new(String::new()));
+        let collected = Arc::clone(&output);
+        let thread = thread::spawn(move || {
+            let mut reader = std::io::BufReader::new(pipe);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                if !matches!(reader.read_until(b'\n', &mut buf), Ok(1..)) {
+                    break;
+                }
+                // The marker follows directly after an unterminated last line.
+                let (line, ended) = match buf.strip_suffix(Self::END_MARKER) {
+                    Some(line) => (line, true),
+                    None => (buf.as_slice(), false),
+                };
+                let line = String::from_utf8_lossy(line);
+                if let Ok(mut collected) = collected.lock() {
+                    collected.push_str(&line);
+                }
+                on_line(&line);
+                if ended {
+                    break;
                 }
             }
+        });
+        let reader = Self {
+            output,
+            writer,
+            thread: Some(thread),
+        };
+        Ok((reader, process_writer))
+    }
+
+    /// Collect everything written so far, then stop the reader.
+    fn finish(&mut self) {
+        if let Some(thread) = self.thread.take() {
+            // This only fails if the reader has already stopped.
+            let _ = self.writer.write_all(Self::END_MARKER);
+            let _ = thread.join();
         }
-    })
+    }
+
+    fn output(&self) -> String {
+        self.output.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+}
+
+impl Drop for OutputReader {
+    fn drop(&mut self) {
+        self.finish();
+    }
 }
 
 /// A socket file, identified so that a replacement at its path is not removed.
