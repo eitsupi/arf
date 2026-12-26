@@ -4,7 +4,7 @@
 
 ### Changed
 
-- In vi insert mode, `Esc` now closes an open menu first and leaves insert mode on the second press. In Emacs mode, `Ctrl+G` closes an open menu. Both undo any text the menu filled in before you chose an entry (#582).
+- In vi insert mode, `Esc` now closes an open menu first and leaves insert mode on the second press. In Emacs mode, `Ctrl+G` closes an open menu (#582).
 
 ### Fixed
 
