@@ -88,13 +88,9 @@ impl Repl {
         let mut dir_stack: Vec<std::path::PathBuf> = Vec::new();
 
         loop {
-            let time = Default::default();
-            let main = self
+            let (main, continuation) = self
                 .prompt_formatter
-                .format(&self.config.prompt.format, &time);
-            let continuation = self
-                .prompt_formatter
-                .format(&self.config.prompt.continuation, &time);
+                .format_pair(&self.config.prompt.format, &self.config.prompt.continuation);
             let prompt = RPrompt::new(main, continuation)
                 .with_mode_indicator(mode_indicator.clone(), mode_position)
                 .with_colors(

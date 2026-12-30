@@ -124,14 +124,10 @@ struct IpcCodeInjection<'a> {
 impl IpcCodeInjection<'_> {
     /// Inject accepted IPC code into the REPL as if the user had entered it.
     ///
-    /// Starts a new input time, saves the code to history, records it as the
-    /// pending command context, calls `show_prompt` to display it, then starts
-    /// timing and the spinner and marks R as busy. The caller returns `code` to R
-    /// afterwards.
+    /// Saves the code to history, records it as the pending command context,
+    /// calls `show_prompt` to display it, then starts timing and the spinner and
+    /// marks R as busy. The caller returns `code` to R afterwards.
     fn inject(self, code: &str, show_prompt: impl FnOnce()) {
-        // R can ask for a continuation line without a new main prompt.
-        self.prompt_config.reset_input_time();
-
         let history_id = save_ipc_history(
             self.editor.history_mut(),
             self.history.store(),
@@ -312,60 +308,4 @@ pub(super) fn handle_external_break(
         accept_user_input(reply, &op.code, op.origin, &op.started_execution_id);
     }
     ControlFlow::Break(Some(op.code))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::config::{ReprexMode, SpinnerConfig};
-    use crate::editor::prompt::PromptFormatter;
-    use crate::history::HistoryFailureDetail;
-    use reedline::Prompt;
-    use serial_test::serial;
-    use std::cell::Cell;
-
-    thread_local! {
-        static NOW: Cell<&'static str> = const { Cell::new("2026-01-01T09:08:07Z[UTC]") };
-    }
-
-    #[test]
-    #[serial]
-    fn injected_code_starts_a_new_input_time() {
-        let _guard = crate::test_utils::lock_env();
-        let mut formatter = PromptFormatter::default();
-        formatter.clock = || NOW.get().parse().unwrap();
-        let mut prompt_config =
-            PromptRuntimeConfig::builder(formatter, "R {time}", "+ {time}", "$ {time}")
-                .spinner(SpinnerConfig {
-                    frames: String::new(),
-                    ..Default::default()
-                })
-                .build();
-        assert_eq!(
-            prompt_config
-                .build_main_prompt(ReprexMode::Off)
-                .render_prompt_left(),
-            "R 09:08:07"
-        );
-
-        NOW.set("2026-01-01T09:09:00Z[UTC]");
-        IpcCodeInjection {
-            editor: &mut Reedline::create(),
-            history: &HistoryRuntime::Unavailable {
-                failure: HistoryFailureDetail::test_memory(),
-                previous_failure: None,
-            },
-            history_session_id: None,
-            pending_history_context: &mut PendingHistoryContext::None,
-            prompt_config: &mut prompt_config,
-        }
-        .inject("if (TRUE) 1 else # comment", || {});
-
-        assert_eq!(
-            prompt_config
-                .build_cont_prompt(ReprexMode::Off)
-                .render_prompt_left(),
-            "+ 09:09:00"
-        );
-    }
 }

@@ -2,7 +2,7 @@
 //!
 //! Supports the following placeholders in prompt format strings:
 //! - `{version}` - R version (e.g., "4.4.0")
-//! - `{time}` - Local time at the start of input
+//! - `{time}` - Local time when the prompt is created
 //! - `{cwd}` - Current working directory (full path)
 //! - `{cwd_short}` - Current working directory (basename only)
 //! - `{shell}` - Shell name from $SHELL (e.g., "bash", "zsh")
@@ -37,24 +37,39 @@ impl PromptFormatter {
         let r_version = get_r_version();
         let shell_name = get_shell_name();
         Self {
-            clock: jiff::ZonedDateTime::now,
             r_version,
             shell_name,
             time,
+            clock: jiff::ZonedDateTime::now,
         }
     }
 
-    /// Expand a template using the time shared by all prompts for one input.
-    pub fn format(&self, template: &str, input_time: &std::cell::OnceCell<String>) -> String {
-        if !template.contains("{time}") {
-            return self.expand(template);
-        }
-        let time = input_time.get_or_init(|| self.time.format_at(&(self.clock)()));
-        template
-            .split("{time}")
-            .map(|part| self.expand(part))
-            .collect::<Vec<_>>()
-            .join(time)
+    /// Expand both parts of one prompt with the same local time.
+    pub fn format_pair(&self, main: &str, continuation: &str) -> (String, String) {
+        let time = (main.contains("{time}") || continuation.contains("{time}"))
+            .then(|| self.time.format_at(&(self.clock)()));
+        let expand = |template: &str| match &time {
+            Some(time) => template
+                .split("{time}")
+                .map(|part| self.expand(part))
+                .collect::<Vec<_>>()
+                .join(time),
+            None => self.expand(template),
+        };
+        (expand(main), expand(continuation))
+    }
+
+    /// Expand placeholders in the format string.
+    ///
+    /// # Placeholders
+    ///
+    /// - `{time}` - Local time
+    /// - `{version}` - R version (e.g., "4.4.0")
+    /// - `{cwd}` - Current working directory (full path)
+    /// - `{cwd_short}` - Current working directory (basename only)
+    /// - `{shell}` - Shell name from $SHELL (e.g., "bash", "zsh")
+    pub fn format(&self, template: &str) -> String {
+        self.format_pair(template, "").0
     }
 
     fn expand(&self, template: &str) -> String {
@@ -161,26 +176,23 @@ mod tests {
 
     fn test_formatter() -> PromptFormatter {
         PromptFormatter {
-            time: Default::default(),
-            clock: || "2026-01-01T09:08:07Z[UTC]".parse().unwrap(),
             r_version: "4.4.0".into(),
             shell_name: "zsh".into(),
+            time: Default::default(),
+            clock: || "2026-01-01T09:08:07Z[UTC]".parse().unwrap(),
         }
     }
 
     #[test]
     fn time_formatting_is_lazy_and_falls_back_on_error() {
         let mut formatter = test_formatter();
-        assert_eq!(
-            formatter.format("{time} {time}", &Default::default()),
-            "09:08:07 09:08:07"
-        );
+        assert_eq!(formatter.format("{time} {time}"), "09:08:07 09:08:07");
         formatter.time.format = "%H:%M".into();
-        assert_eq!(formatter.format("{time}", &Default::default()), "09:08");
+        assert_eq!(formatter.format("{time}"), "09:08");
         formatter.time.format = "%".into();
-        assert_eq!(formatter.format("{time}", &Default::default()), "09:08:07");
+        assert_eq!(formatter.format("{time}"), "09:08:07");
         formatter.clock = || panic!("unused clock");
-        formatter.format(">", &Default::default());
+        formatter.format_pair(">", "+");
     }
 
     #[test]
@@ -188,22 +200,16 @@ mod tests {
         let formatter = test_formatter();
 
         // Default prompt should remain unchanged
-        assert_eq!(formatter.format("r> ", &Default::default()), "r> ");
-        assert_eq!(formatter.format("+  ", &Default::default()), "+  ");
+        assert_eq!(formatter.format("r> "), "r> ");
+        assert_eq!(formatter.format("+  "), "+  ");
     }
 
     #[test]
     fn test_version_placeholder() {
         let formatter = test_formatter();
 
-        assert_eq!(
-            formatter.format("R {version}> ", &Default::default()),
-            "R 4.4.0> "
-        );
-        assert_eq!(
-            formatter.format("[{version}] r> ", &Default::default()),
-            "[4.4.0] r> "
-        );
+        assert_eq!(formatter.format("R {version}> "), "R 4.4.0> ");
+        assert_eq!(formatter.format("[{version}] r> "), "[4.4.0] r> ");
     }
 
     #[test]
@@ -211,10 +217,10 @@ mod tests {
         let formatter = test_formatter();
 
         // These will use actual cwd, just check they don't panic
-        let result = formatter.format("{cwd}> ", &Default::default());
+        let result = formatter.format("{cwd}> ");
         assert!(result.ends_with("> "));
 
-        let result = formatter.format("{cwd_short}> ", &Default::default());
+        let result = formatter.format("{cwd_short}> ");
         assert!(result.ends_with("> "));
     }
 
@@ -222,10 +228,7 @@ mod tests {
     fn test_shell_placeholder() {
         let formatter = test_formatter();
 
-        assert_eq!(
-            formatter.format("[{shell}] $ ", &Default::default()),
-            "[zsh] $ "
-        );
-        assert_eq!(formatter.format("{shell}> ", &Default::default()), "zsh> ");
+        assert_eq!(formatter.format("[{shell}] $ "), "[zsh] $ ");
+        assert_eq!(formatter.format("{shell}> "), "zsh> ");
     }
 }

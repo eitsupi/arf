@@ -88,8 +88,6 @@ pub struct ReplState {
 
 /// Runtime configuration for prompts that can be modified during the session.
 pub struct PromptRuntimeConfig {
-    // R may request more lines after the editor has accepted an expression.
-    input_time: std::cell::OnceCell<String>,
     /// Prompt formatter for expanding placeholders.
     prompt_formatter: PromptFormatter,
     /// Main prompt template (unexpanded, e.g., "{status}R {version}> ").
@@ -152,23 +150,14 @@ impl PromptRuntimeConfig {
         )
     }
 
-    pub fn reset_input_time(&mut self) {
-        self.input_time.take();
-    }
-
-    pub fn build_main_prompt(&mut self, reprex_mode: ReprexMode) -> RPrompt {
-        self.reset_input_time();
-        let template = if self.shell_enabled {
-            &self.shell_template
-        } else {
-            &self.main_template
-        };
-        let main_format = self.prompt_formatter.format(template, &self.input_time);
-        let cont_format = self
-            .prompt_formatter
-            .format(&self.continuation_template, &self.input_time);
+    pub fn build_main_prompt(&self, reprex_mode: ReprexMode) -> RPrompt {
         if self.shell_enabled {
-            RPrompt::new(main_format, cont_format)
+            // In shell mode, use shell_template as the main prompt (no mode indicator)
+            // Expand placeholders (including {cwd}) dynamically each time
+            let (shell_format, cont_format) = self
+                .prompt_formatter
+                .format_pair(&self.shell_template, &self.continuation_template);
+            RPrompt::new(shell_format, cont_format)
                 .with_colors(
                     self.shell_color,
                     self.continuation_color,
@@ -178,6 +167,10 @@ impl PromptRuntimeConfig {
                 .with_vi_colors(self.vi_colors.clone())
         } else {
             // In R mode, use main_template with optional mode indicator
+            // Expand placeholders (including {cwd}) dynamically each time
+            let (main_format, cont_format) = self
+                .prompt_formatter
+                .format_pair(&self.main_template, &self.continuation_template);
             let mode_indicator = self.current_mode_indicator(reprex_mode);
 
             // Determine prompt color based on status mode
@@ -333,9 +326,7 @@ impl PromptRuntimeConfig {
     }
 
     pub fn build_cont_prompt(&self, reprex_mode: ReprexMode) -> RPrompt {
-        let cont_format = self
-            .prompt_formatter
-            .format(&self.continuation_template, &self.input_time);
+        let cont_format = self.prompt_formatter.format(&self.continuation_template);
         let mode_indicator = self.current_mode_indicator(reprex_mode);
         RPrompt::new(cont_format.clone(), cont_format)
             .with_mode_indicator(mode_indicator, self.mode_indicator_position)
@@ -363,7 +354,6 @@ impl PromptRuntimeConfig {
     }
 
     pub fn set_shell(&mut self, enabled: bool) {
-        self.reset_input_time();
         self.shell_enabled = enabled;
         crate::ipc::set_in_alternate_mode(enabled);
     }
@@ -541,7 +531,6 @@ impl PromptRuntimeConfigBuilder {
         arf_libr::set_spinner_color(&color_code);
 
         PromptRuntimeConfig {
-            input_time: Default::default(),
             prompt_formatter: self.prompt_formatter,
             main_template: self.main_template,
             continuation_template: self.continuation_template,

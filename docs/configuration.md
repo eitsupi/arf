@@ -408,7 +408,7 @@ The `prompt.format`, `prompt.continuation`, and `prompt.shell_format` fields sup
 | Placeholder | Description | Example |
 |-------------|-------------|---------|
 | `{version}` | R version number | `4.4.0` |
-| `{time}` | [Local time](#local-time) when input starts | `14:05:09` |
+| `{time}` | [Local time](#local-time) when the prompt appears | `14:05:09` |
 | `{cwd}` | Current working directory (full path) | `/home/user/project` |
 | `{cwd_short}` | Current working directory (basename only) | `project` |
 | `{shell}` | Shell name from $SHELL (Unix) or "cmd" (Windows) | `bash`, `zsh`, `cmd` |
@@ -417,9 +417,11 @@ The `prompt.format`, `prompt.continuation`, and `prompt.shell_format` fields sup
 
 ### Local Time
 
-Use `{time}` in the main, continuation, or shell prompt. Each new input
-captures the local time once. Redrawing the line while you edit keeps that
-time, even when the prompt spans multiple lines.
+Use `{time}` in the main, continuation, or shell prompt to show the local time
+when arf displayed the prompt. The time does not change while you edit, and all
+lines of a multiline edit show the same time. If R asks for another line after
+you submit the input, that continuation prompt shows a new time. An IPC request
+can also make arf display the prompt again with a new time.
 
 ```toml
 [prompt]

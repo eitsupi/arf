@@ -109,7 +109,7 @@ pub(super) fn read_console_callback(
 /// - Continuation prompts are identified by PromptKind (multiline input)
 /// - Command prompts are identified by PromptKind at R's top level
 /// - Non-standard prompts (menus, etc.) are passed through directly
-fn build_prompt(state: &mut ReplState, r_prompt: &str, prompt_kind: PromptKind) -> RPrompt {
+fn build_prompt(state: &ReplState, r_prompt: &str, prompt_kind: PromptKind) -> RPrompt {
     if prompt_kind.is_continuation() {
         state.prompt_config.build_cont_prompt(state.reprex.mode)
     } else if prompt_kind.is_command() {
