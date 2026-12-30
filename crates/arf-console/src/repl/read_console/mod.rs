@@ -23,9 +23,8 @@ use std::ops::ControlFlow;
 /// ReadConsole callback function.
 /// This is called by R when it needs user input.
 ///
-/// With the Validator in place, reedline handles multiline input internally.
-/// The callback receives complete expressions (possibly with embedded newlines)
-/// from reedline and passes them to R.
+/// Reedline normally handles multiline input internally. R can still ask for
+/// another line if its parser disagrees with the validator.
 pub(super) fn read_console_callback(
     r_prompt: &str,
     prompt_info: arf_libr::ReadConsolePromptInfo,
@@ -97,6 +96,8 @@ pub(super) fn read_console_callback(
         }
 
         if let Some(code) = dispatch_pre_prompt_ipc(state, prompt_kind) {
+            // IPC can start a new expression without building a main prompt.
+            state.prompt_config.reset_input_time();
             return ReadConsoleResult::Input(code);
         }
 
@@ -110,7 +111,7 @@ pub(super) fn read_console_callback(
 /// - Continuation prompts are identified by PromptKind (multiline input)
 /// - Command prompts are identified by PromptKind at R's top level
 /// - Non-standard prompts (menus, etc.) are passed through directly
-fn build_prompt(state: &ReplState, r_prompt: &str, prompt_kind: PromptKind) -> RPrompt {
+fn build_prompt(state: &mut ReplState, r_prompt: &str, prompt_kind: PromptKind) -> RPrompt {
     if prompt_kind.is_continuation() {
         state.prompt_config.build_cont_prompt(state.reprex.mode)
     } else if prompt_kind.is_command() {

@@ -208,3 +208,17 @@ fn test_config_check_reports_deprecated_history_keys_as_warnings() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     insta::assert_snapshot!(stderr, @r###"Warning: Config key history.disabled is deprecated; use history.mode = "volatile" instead."###);
 }
+
+#[test]
+fn config_check_rejects_invalid_prompt_time() {
+    let mut file = NamedTempFile::new().unwrap();
+    writeln!(file, "prompt.time.format = '%'").unwrap();
+    let output = sanitized_arf_command()
+        .args(["config", "check", "--config"])
+        .arg(file.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("prompt.time.format"));
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("Config file is valid."));
+}

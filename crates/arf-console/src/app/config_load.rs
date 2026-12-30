@@ -89,12 +89,10 @@ pub(crate) fn load_config_with_fallback(cli: &Cli) -> ConfigLoadReport {
                 .into_iter()
                 .collect();
             let time = &mut config.prompt.time;
-            if time.format != crate::config::PromptTimeConfig::DEFAULT_FORMAT
-                && jiff::fmt::strtime::format(&time.format, &jiff::ZonedDateTime::now()).is_err()
-            {
+            if let Err(message) = time.validate() {
                 *time = Default::default();
                 diagnostics.push(StartupDiagnostic::user_warning(format!(
-                    "Warning: Invalid prompt.time.format. Using {}.",
+                    "Warning: {message}. Using {}.",
                     time.format
                 )));
             }

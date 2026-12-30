@@ -181,6 +181,15 @@ pub struct PromptTimeConfig {
 impl PromptTimeConfig {
     pub const DEFAULT_FORMAT: &str = "%H:%M:%S";
 
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.format != Self::DEFAULT_FORMAT
+            && jiff::fmt::strtime::format(&self.format, &jiff::ZonedDateTime::now()).is_err()
+        {
+            return Err("Invalid prompt.time.format");
+        }
+        Ok(())
+    }
+
     pub fn format_at(&self, now: &jiff::ZonedDateTime) -> String {
         jiff::fmt::strtime::format(&self.format, now)
             .or_else(|_| jiff::fmt::strtime::format(Self::DEFAULT_FORMAT, now))

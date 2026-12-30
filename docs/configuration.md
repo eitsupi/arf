@@ -431,7 +431,8 @@ format = "%H:%M"  # Show hours and minutes, e.g. [14:05] R 4.5.0>
 
 `prompt.time.format` uses [Jiff's strftime directives](https://docs.rs/jiff/1.1.1/jiff/fmt/strtime/).
 The default is `%H:%M:%S`. If the format is invalid, arf warns once at
-interactive startup and uses the default for the session.
+interactive startup and uses the default for the session. Run `arf config check`
+to catch an invalid format before starting a session.
 
 ### Prompt Examples
 

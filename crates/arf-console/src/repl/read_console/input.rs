@@ -65,6 +65,7 @@ pub(super) fn handle_line(
         // Clear duration so the previous R command's time
         // does not persist in the prompt after a meta command.
         state.prompt_config.clear_command_duration();
+        state.prompt_config.reset_input_time();
         let ctx = SessionInfoContext {
             prompt_config: &state.prompt_config,
             reprex: &state.reprex,
@@ -179,6 +180,7 @@ fn leave_shell_mode(state: &mut ReplState) -> bool {
 
 /// Handle Ctrl+C at the prompt.
 pub(super) fn handle_ctrl_c(state: &mut ReplState) -> ControlFlow<Option<String>> {
+    state.prompt_config.reset_input_time();
     // Clear any visible completion menu before printing ^C
     let _ = io::stdout().execute(terminal::Clear(ClearType::FromCursorDown));
     println!("^C");

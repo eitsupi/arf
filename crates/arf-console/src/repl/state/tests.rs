@@ -19,7 +19,7 @@ fn create_test_config_with_indicators(
 fn test_prompt_runtime_config_build_main_prompt() {
     // create_test_config reads SHELL through PromptFormatter::new.
     let _guard = crate::test_utils::lock_env();
-    let config = create_test_config(ReprexMode::Off);
+    let mut config = create_test_config(ReprexMode::Off);
     let prompt = config.build_main_prompt(ReprexMode::Off);
     assert_eq!(prompt.render_prompt_left(), "r> ");
 }
@@ -28,7 +28,7 @@ fn test_prompt_runtime_config_build_main_prompt() {
 fn test_prompt_runtime_config_reprex_mode_indicator() {
     // create_test_config reads SHELL through PromptFormatter::new.
     let _guard = crate::test_utils::lock_env();
-    let config = create_test_config(ReprexMode::On);
+    let mut config = create_test_config(ReprexMode::On);
     let prompt = config.build_main_prompt(ReprexMode::On);
     assert_eq!(prompt.render_prompt_left(), "[reprex] r> ");
 }
@@ -79,7 +79,7 @@ fn test_prompt_runtime_config_shell_mode_prompt() {
 fn test_prompt_runtime_config_format_mode_indicator() {
     // create_test_config reads SHELL through PromptFormatter::new.
     let _guard = crate::test_utils::lock_env();
-    let config = create_test_config(ReprexMode::Off);
+    let mut config = create_test_config(ReprexMode::Off);
     let mut runtime =
         ReprexRuntime::new(ReprexMode::Off, "#> ", crate::config::FormatterBackend::Air);
 
@@ -122,11 +122,38 @@ fn test_prompt_runtime_config_custom_format_indicator() {
         ..Indicators::default()
     };
 
-    let config = create_test_config_with_indicators(ReprexMode::Format, indicators);
+    let mut config = create_test_config_with_indicators(ReprexMode::Format, indicators);
 
     // Shows the custom format indicator.
     let prompt = config.build_main_prompt(ReprexMode::Format);
     assert_eq!(prompt.render_prompt_left(), "[AIR] r> ");
+}
+
+#[test]
+fn continuation_keeps_input_time_across_read_console_calls() {
+    let _guard = crate::test_utils::lock_env();
+    let mut config = PromptRuntimeConfig::builder(
+        PromptFormatter::default(),
+        "R {time}",
+        "+ {time}",
+        "$ {time}",
+    )
+    .build();
+    let mode = ReprexMode::Off;
+    config.prompt_formatter.clock = || "2026-01-01T09:08:07Z[UTC]".parse().unwrap();
+    assert_eq!(
+        config.build_main_prompt(mode).render_prompt_left(),
+        "R 09:08:07"
+    );
+    config.prompt_formatter.clock = || "2026-01-01T09:09:00Z[UTC]".parse().unwrap();
+    assert_eq!(
+        config.build_cont_prompt(mode).render_prompt_left(),
+        "+ 09:08:07"
+    );
+    assert_eq!(
+        config.build_main_prompt(mode).render_prompt_left(),
+        "R 09:09:00"
+    );
 }
 
 #[test]
@@ -160,7 +187,7 @@ fn test_prompt_runtime_config_cwd_placeholder_expansion() {
     // PromptFormatter::new reads SHELL while this test builds the formatter.
     let _guard = crate::test_utils::lock_env();
     // Test that {cwd} and {cwd_short} placeholders are expanded dynamically
-    let config = PromptRuntimeConfig::builder(
+    let mut config = PromptRuntimeConfig::builder(
         PromptFormatter::default(),
         "{cwd_short}> ",
         "+  ",
@@ -191,9 +218,10 @@ fn test_prompt_runtime_config_dynamic_cwd_update() {
     let _guard = crate::test_utils::lock_env_and_cwd();
 
     // Test that build_main_prompt() returns updated cwd after directory change
-    let config = PromptRuntimeConfig::builder(PromptFormatter::default(), "{cwd}> ", "+  ", "$ ")
-        .mode_indicator_position(ModeIndicatorPosition::None)
-        .build();
+    let mut config =
+        PromptRuntimeConfig::builder(PromptFormatter::default(), "{cwd}> ", "+  ", "$ ")
+            .mode_indicator_position(ModeIndicatorPosition::None)
+            .build();
 
     // Get the current directory
     let original_cwd = std::env::current_dir().unwrap();
@@ -491,7 +519,7 @@ fn test_duration_placeholder_above_threshold() {
 fn test_duration_placeholder_no_data() {
     // PromptFormatter::new reads SHELL while this test builds the formatter.
     let _guard = crate::test_utils::lock_env();
-    let config =
+    let mut config =
         PromptRuntimeConfig::builder(PromptFormatter::default(), "{duration}r> ", "+  ", "$ ")
             .mode_indicator_position(ModeIndicatorPosition::None)
             .build();
