@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Show local time in prompts with `{time}` and customize its format with `prompt.time.format`.
+
 ### Changed
 
 - In vi insert mode, `Esc` now closes an open menu first and leaves insert mode on the second press. In Emacs mode, `Ctrl+G` closes an open menu (#582).

@@ -134,7 +134,7 @@ impl Repl {
         let r_initialized = arf_libr::r_library().is_ok();
 
         // Create prompt formatter (caches R version)
-        let prompt_formatter = PromptFormatter::new();
+        let prompt_formatter = PromptFormatter::new(config.prompt.time.clone());
 
         // Set up reprex mode if enabled
         if config.startup.reprex != ReprexMode::Off {

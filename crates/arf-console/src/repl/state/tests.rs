@@ -130,6 +130,32 @@ fn test_prompt_runtime_config_custom_format_indicator() {
 }
 
 #[test]
+fn prompt_time_reaches_main_shell_and_continuation() {
+    let _guard = crate::test_utils::lock_env();
+    let formatter = PromptFormatter::new(crate::config::PromptTimeConfig {
+        format: "clock%%".into(),
+    });
+    let mut config =
+        PromptRuntimeConfig::builder(formatter, "R {time}", "+ {time}", "$ {time}").build();
+    let main = config.build_main_prompt(ReprexMode::Off);
+    assert_eq!(main.render_prompt_left(), "R clock%");
+    assert_eq!(main.render_prompt_multiline_indicator(), "+ clock%");
+    config.set_shell(true);
+    assert_eq!(
+        config
+            .build_main_prompt(ReprexMode::Off)
+            .render_prompt_left(),
+        "$ clock%"
+    );
+    assert_eq!(
+        config
+            .build_cont_prompt(ReprexMode::Off)
+            .render_prompt_left(),
+        "+ clock%"
+    );
+}
+
+#[test]
 fn test_prompt_runtime_config_cwd_placeholder_expansion() {
     // PromptFormatter::new reads SHELL while this test builds the formatter.
     let _guard = crate::test_utils::lock_env();

@@ -2,6 +2,14 @@ use super::super::*;
 use crokey::KeyCombination;
 
 #[test]
+fn prompt_time_format() {
+    let default: Config = toml::from_str("[prompt.time]").unwrap();
+    assert_eq!(default.prompt.time.format, "%H:%M:%S");
+    let custom: Config = toml::from_str("prompt.time.format = '%H:%M'").unwrap();
+    assert_eq!(custom.prompt.time.format, "%H:%M");
+}
+
+#[test]
 fn test_default_r_help_viewer_is_r() {
     assert_eq!(Config::default().experimental.r_help.viewer, HelpViewer::R);
     for source in ["", "[experimental]", "[experimental.r_help]"] {

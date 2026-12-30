@@ -28,6 +28,9 @@ continuation = "+  "
 shell_format = "[{shell}] $ "
 mode_indicator = "prefix"
 
+[prompt.time]
+format = "%H:%M:%S"
+
 [prompt.indicators]
 reprex = "[reprex] "
 reprex_format = "[format] "

@@ -146,6 +146,9 @@
             "success": ""
           }
         },
+        "time": {
+          "format": "%H:%M:%S"
+        },
         "vi": {
           "symbol": {
             "insert": "[I] ",
@@ -1860,6 +1863,13 @@
             }
           }
         },
+        "time": {
+          "description": "Local time displayed by the `{time}` placeholder.",
+          "$ref": "#/$defs/PromptTimeConfig",
+          "default": {
+            "format": "%H:%M:%S"
+          }
+        },
         "vi": {
           "description": "Vi mode indicator configuration.",
           "$ref": "#/$defs/ViConfig",
@@ -1888,6 +1898,17 @@
           "format": "uint64",
           "default": 2000,
           "minimum": 0
+        }
+      }
+    },
+    "PromptTimeConfig": {
+      "description": "Formatting for the local time in prompts.",
+      "type": "object",
+      "properties": {
+        "format": {
+          "description": "Jiff strftime format (default: \"%H:%M:%S\").",
+          "type": "string",
+          "default": "%H:%M:%S"
         }
       }
     },

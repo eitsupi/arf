@@ -28,7 +28,8 @@ pub use ipc::IpcConfig;
 #[allow(unused_imports)]
 // StatusSymbol is part of public API for programmatic StatusConfig construction
 pub use prompt::{
-    Indicators, ModeIndicatorPosition, PromptConfig, StatusConfig, StatusSymbol, ViConfig,
+    Indicators, ModeIndicatorPosition, PromptConfig, PromptTimeConfig, StatusConfig, StatusSymbol,
+    ViConfig,
 };
 pub use r::RConfig;
 pub use reprex::{FormatterBackend, ReprexConfig, ReprexFormatter};

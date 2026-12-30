@@ -82,15 +82,22 @@ pub(crate) fn load_config_with_fallback(cli: &Cli) -> ConfigLoadReport {
 
     match result {
         Ok(mut config) => {
-            let diagnostics = config
+            let mut diagnostics: Vec<_> = config
                 .history_migration_warning
                 .take()
-                .map(|warning| StartupDiagnostic {
-                    message: format!("Warning: {warning}"),
-                    log_message: None,
-                })
+                .map(|warning| StartupDiagnostic::user_warning(format!("Warning: {warning}")))
                 .into_iter()
                 .collect();
+            let time = &mut config.prompt.time;
+            if time.format != crate::config::PromptTimeConfig::DEFAULT_FORMAT
+                && jiff::fmt::strtime::format(&time.format, &jiff::ZonedDateTime::now()).is_err()
+            {
+                *time = Default::default();
+                diagnostics.push(StartupDiagnostic::user_warning(format!(
+                    "Warning: Invalid prompt.time.format. Using {}.",
+                    time.format
+                )));
+            }
             ConfigLoadReport {
                 config,
                 config_path,
@@ -375,6 +382,24 @@ r_source_overrides = [{ type = "pixi" }]
 Warning: Failed to load config from <CONFIG>: experimental.r_source_overrides entries now use `provider` instead of `type`; update each entry before starting arf
          Using default configuration.
 "###);
+    }
+
+    #[test]
+    fn invalid_prompt_time_warns_once_and_preserves_other_settings() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("arf.toml");
+        std::fs::write(
+            &path,
+            "prompt.format = '[{time}] '\nprompt.time.format = '%'",
+        )
+        .unwrap();
+        let cli =
+            Cli::try_parse_from(&["arf".as_ref(), "--config".as_ref(), path.as_os_str()]).unwrap();
+        let report = load_config_with_fallback(&cli);
+        assert_eq!(report.config.prompt.format, "[{time}] ");
+        assert_eq!(report.config.prompt.time.format, "%H:%M:%S");
+        assert_eq!(report.diagnostics.len(), 1);
+        assert!(report.diagnostics[0].message.contains("prompt.time.format"));
     }
 
     #[test]

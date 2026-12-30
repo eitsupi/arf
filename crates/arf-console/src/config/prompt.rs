@@ -14,6 +14,8 @@ pub struct PromptConfig {
     /// Shell mode prompt format.
     /// Supports `{shell}` placeholder for shell name (e.g., "bash", "zsh").
     pub shell_format: String,
+    /// Local time displayed by the `{time}` placeholder.
+    pub time: PromptTimeConfig,
     /// Mode indicator position: "prefix", "suffix", or "none".
     pub mode_indicator: ModeIndicatorPosition,
     /// Custom text for mode indicators.
@@ -30,6 +32,7 @@ impl Default for PromptConfig {
             format: "{status}R {version}> ".to_string(),
             continuation: "+  ".to_string(),
             shell_format: "[{shell}] $ ".to_string(),
+            time: PromptTimeConfig::default(),
             mode_indicator: ModeIndicatorPosition::default(),
             indicators: Indicators::default(),
             status: StatusConfig::default(),
@@ -163,6 +166,32 @@ impl Default for Indicators {
         Self {
             reprex: "[reprex] ".to_string(),
             reprex_format: "[format] ".to_string(),
+        }
+    }
+}
+
+/// Formatting for the local time in prompts.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct PromptTimeConfig {
+    /// Jiff strftime format (default: "%H:%M:%S").
+    pub format: String,
+}
+
+impl PromptTimeConfig {
+    pub const DEFAULT_FORMAT: &str = "%H:%M:%S";
+
+    pub fn format_at(&self, now: &jiff::ZonedDateTime) -> String {
+        jiff::fmt::strtime::format(&self.format, now)
+            .or_else(|_| jiff::fmt::strtime::format(Self::DEFAULT_FORMAT, now))
+            .unwrap_or_default()
+    }
+}
+
+impl Default for PromptTimeConfig {
+    fn default() -> Self {
+        Self {
+            format: Self::DEFAULT_FORMAT.into(),
         }
     }
 }

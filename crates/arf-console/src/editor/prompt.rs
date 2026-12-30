@@ -2,6 +2,7 @@
 //!
 //! Supports the following placeholders in prompt format strings:
 //! - `{version}` - R version (e.g., "4.4.0")
+//! - `{time}` - Local time at the start of input
 //! - `{cwd}` - Current working directory (full path)
 //! - `{cwd_short}` - Current working directory (basename only)
 //! - `{shell}` - Shell name from $SHELL (e.g., "bash", "zsh")
@@ -24,30 +25,61 @@ pub struct PromptFormatter {
     r_version: String,
     /// Cached shell name from $SHELL (e.g., "bash", "zsh").
     shell_name: String,
+    time: crate::config::PromptTimeConfig,
 }
 
 impl PromptFormatter {
     /// Create a new prompt formatter.
     ///
     /// Caches static values (R version, shell name) at creation time.
-    pub fn new() -> Self {
+    pub fn new(time: crate::config::PromptTimeConfig) -> Self {
         let r_version = get_r_version();
         let shell_name = get_shell_name();
         Self {
             r_version,
             shell_name,
+            time,
         }
+    }
+
+    /// Capture one local time for both parts of a single input prompt.
+    pub fn format_pair(&self, main: &str, continuation: &str) -> (String, String) {
+        self.format_pair_with(main, continuation, jiff::ZonedDateTime::now)
+    }
+
+    fn format_pair_with(
+        &self,
+        main: &str,
+        continuation: &str,
+        now: impl FnOnce() -> jiff::ZonedDateTime,
+    ) -> (String, String) {
+        let time = (main.contains("{time}") || continuation.contains("{time}"))
+            .then(|| self.time.format_at(&now()));
+        let expand = |template: &str| match &time {
+            Some(time) => template
+                .split("{time}")
+                .map(|part| self.expand(part))
+                .collect::<Vec<_>>()
+                .join(time),
+            None => self.expand(template),
+        };
+        (expand(main), expand(continuation))
     }
 
     /// Expand placeholders in the format string.
     ///
     /// # Placeholders
     ///
+    /// - `{time}` - Local time
     /// - `{version}` - R version (e.g., "4.4.0")
     /// - `{cwd}` - Current working directory (full path)
     /// - `{cwd_short}` - Current working directory (basename only)
     /// - `{shell}` - Shell name from $SHELL (e.g., "bash", "zsh")
     pub fn format(&self, template: &str) -> String {
+        self.format_pair(template, "").0
+    }
+
+    fn expand(&self, template: &str) -> String {
         let mut result = template.to_string();
 
         // Static placeholders (cached)
@@ -68,7 +100,7 @@ impl PromptFormatter {
 
 impl Default for PromptFormatter {
     fn default() -> Self {
-        Self::new()
+        Self::new(Default::default())
     }
 }
 
@@ -150,8 +182,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn time_is_shared_per_input_and_refreshed_for_the_next() {
+        let mut formatter = PromptFormatter {
+            time: Default::default(),
+            r_version: "4.4.0".into(),
+            shell_name: "bash".into(),
+        };
+        let first = || "2026-01-01T09:08:07Z[UTC]".parse().unwrap();
+        let next = || "2026-01-01T09:09:00Z[UTC]".parse().unwrap();
+        assert_eq!(
+            formatter.format_pair_with("{time} {time}", "{time}", first),
+            ("09:08:07 09:08:07".into(), "09:08:07".into())
+        );
+        formatter.time.format = "%H:%M".into();
+        assert_eq!(formatter.format_pair_with(">", "{time}", next).1, "09:09");
+        formatter.time.format = "%".into();
+        assert_eq!(
+            formatter.format_pair_with("{time}", "", first).0,
+            "09:08:07"
+        );
+        formatter.format_pair_with(">", "+", || panic!("unused clock"));
+    }
+
+    #[test]
     fn test_no_placeholders() {
         let formatter = PromptFormatter {
+            time: Default::default(),
             r_version: "4.4.0".to_string(),
             shell_name: "bash".to_string(),
         };
@@ -164,6 +220,7 @@ mod tests {
     #[test]
     fn test_version_placeholder() {
         let formatter = PromptFormatter {
+            time: Default::default(),
             r_version: "4.4.0".to_string(),
             shell_name: "bash".to_string(),
         };
@@ -175,6 +232,7 @@ mod tests {
     #[test]
     fn test_cwd_placeholders() {
         let formatter = PromptFormatter {
+            time: Default::default(),
             r_version: "4.4.0".to_string(),
             shell_name: "bash".to_string(),
         };
@@ -190,6 +248,7 @@ mod tests {
     #[test]
     fn test_shell_placeholder() {
         let formatter = PromptFormatter {
+            time: Default::default(),
             r_version: "4.4.0".to_string(),
             shell_name: "zsh".to_string(),
         };
