@@ -96,8 +96,6 @@ pub(super) fn read_console_callback(
         }
 
         if let Some(code) = dispatch_pre_prompt_ipc(state, prompt_kind) {
-            // IPC can start a new expression without building a main prompt.
-            state.prompt_config.reset_input_time();
             return ReadConsoleResult::Input(code);
         }
 
