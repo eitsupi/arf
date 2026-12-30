@@ -154,8 +154,9 @@ impl PromptRuntimeConfig {
         if self.shell_enabled {
             // In shell mode, use shell_template as the main prompt (no mode indicator)
             // Expand placeholders (including {cwd}) dynamically each time
-            let shell_format = self.prompt_formatter.format(&self.shell_template);
-            let cont_format = self.prompt_formatter.format(&self.continuation_template);
+            let (shell_format, cont_format) = self
+                .prompt_formatter
+                .format_pair(&self.shell_template, &self.continuation_template);
             RPrompt::new(shell_format, cont_format)
                 .with_colors(
                     self.shell_color,
@@ -167,8 +168,9 @@ impl PromptRuntimeConfig {
         } else {
             // In R mode, use main_template with optional mode indicator
             // Expand placeholders (including {cwd}) dynamically each time
-            let main_format = self.prompt_formatter.format(&self.main_template);
-            let cont_format = self.prompt_formatter.format(&self.continuation_template);
+            let (main_format, cont_format) = self
+                .prompt_formatter
+                .format_pair(&self.main_template, &self.continuation_template);
             let mode_indicator = self.current_mode_indicator(reprex_mode);
 
             // Determine prompt color based on status mode

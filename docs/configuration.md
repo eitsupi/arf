@@ -408,11 +408,33 @@ The `prompt.format`, `prompt.continuation`, and `prompt.shell_format` fields sup
 | Placeholder | Description | Example |
 |-------------|-------------|---------|
 | `{version}` | R version number | `4.4.0` |
+| `{time}` | [Local time](#local-time) when the prompt appears | `14:05:09` |
 | `{cwd}` | Current working directory (full path) | `/home/user/project` |
 | `{cwd_short}` | Current working directory (basename only) | `project` |
 | `{shell}` | Shell name from $SHELL (Unix) or "cmd" (Windows) | `bash`, `zsh`, `cmd` |
 | `{status}` | Command status indicator (see below) | `✗ ` on error |
 | `{duration}` | Command execution time (see [Command Duration](#command-duration-indicator)) | `5s `, `1m30s ` |
+
+### Local Time
+
+Use `{time}` in the main, continuation, or shell prompt to show the local time
+when arf displayed the prompt. The time does not change while you edit, and all
+lines of a multiline edit show the same time. If R asks for another line after
+you submit the input, that continuation prompt shows a new time. An IPC request
+can also make arf display the prompt again with a new time.
+
+```toml
+[prompt]
+format = "[{time}] {status}R {version}> "
+
+[prompt.time]
+format = "%H:%M"  # Show hours and minutes, e.g. [14:05] R 4.5.0>
+```
+
+`prompt.time.format` uses [Jiff's strftime directives](https://docs.rs/jiff/1.1.1/jiff/fmt/strtime/).
+The default is `%H:%M:%S`. If the format is invalid, arf warns once at
+interactive startup and uses the default for the session. Run `arf config check`
+to catch an invalid format before starting a session.
 
 ### Prompt Examples
 

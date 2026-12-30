@@ -23,9 +23,8 @@ use std::ops::ControlFlow;
 /// ReadConsole callback function.
 /// This is called by R when it needs user input.
 ///
-/// With the Validator in place, reedline handles multiline input internally.
-/// The callback receives complete expressions (possibly with embedded newlines)
-/// from reedline and passes them to R.
+/// Reedline normally handles multiline input internally. R can still ask for
+/// another line if its parser disagrees with the validator.
 pub(super) fn read_console_callback(
     r_prompt: &str,
     prompt_info: arf_libr::ReadConsolePromptInfo,

@@ -54,18 +54,6 @@ impl Repl {
             _ => None,
         };
 
-        let prompt = RPrompt::new(
-            self.prompt_formatter.format(&self.config.prompt.format),
-            self.prompt_formatter
-                .format(&self.config.prompt.continuation),
-        )
-        .with_mode_indicator(mode_indicator, mode_position)
-        .with_colors(
-            self.config.colors.prompt.main,
-            self.config.colors.prompt.continuation,
-            self.config.colors.prompt.indicator,
-        );
-
         // Minimal prompt config for meta commands (R not available)
         let mut prompt_config =
             PromptRuntimeConfig::builder(self.prompt_formatter.clone(), "R > ", "+   ", "$ ")
@@ -100,6 +88,16 @@ impl Repl {
         let mut dir_stack: Vec<std::path::PathBuf> = Vec::new();
 
         loop {
+            let (main, continuation) = self
+                .prompt_formatter
+                .format_pair(&self.config.prompt.format, &self.config.prompt.continuation);
+            let prompt = RPrompt::new(main, continuation)
+                .with_mode_indicator(mode_indicator.clone(), mode_position)
+                .with_colors(
+                    self.config.colors.prompt.main,
+                    self.config.colors.prompt.continuation,
+                    self.config.colors.prompt.indicator,
+                );
             let read_result = line_editor.read_line(&prompt);
             // Keep startup echo suppression through the raw-mode transition.
             // Restore the original cooked mode after reedline returns so its

@@ -50,6 +50,9 @@ fn handle_config_check(path: Option<&std::path::Path>) -> Result<()> {
 
     match load_config_from_path(&config_path) {
         Ok(mut config) => {
+            if let Err(message) = config.prompt.time.validate() {
+                anyhow::bail!("Config file has errors:\n\n  {message}");
+            }
             println!("Config file is valid.");
             if let Some(warning) = config.history_migration_warning.take() {
                 eprintln!("Warning: {warning}");

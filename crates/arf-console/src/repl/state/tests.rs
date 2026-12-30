@@ -130,6 +130,66 @@ fn test_prompt_runtime_config_custom_format_indicator() {
 }
 
 #[test]
+fn each_prompt_uses_one_time() {
+    let _guard = crate::test_utils::lock_env();
+    let mut config = PromptRuntimeConfig::builder(
+        PromptFormatter::default(),
+        "R {time}",
+        "+ {time}",
+        "$ {time}",
+    )
+    .build();
+    // Advance on every read, so that reading the clock twice for one prompt fails.
+    config.prompt_formatter.clock = || {
+        use std::sync::atomic::{AtomicI64, Ordering};
+        static SECONDS: AtomicI64 = AtomicI64::new(0);
+        "2026-01-01T09:08:00Z[UTC]"
+            .parse::<jiff::ZonedDateTime>()
+            .unwrap()
+            + jiff::SignedDuration::from_secs(SECONDS.fetch_add(1, Ordering::Relaxed))
+    };
+
+    let main = config.build_main_prompt(ReprexMode::Off);
+    assert_eq!(main.render_prompt_left(), "R 09:08:00");
+    assert_eq!(main.render_prompt_multiline_indicator(), "+ 09:08:00");
+    // R can ask for a continuation line separately, which is a new prompt.
+    let continuation = config.build_cont_prompt(ReprexMode::Off);
+    assert_eq!(continuation.render_prompt_left(), "+ 09:08:01");
+    assert_eq!(
+        continuation.render_prompt_multiline_indicator(),
+        "+ 09:08:01"
+    );
+    let next = config.build_main_prompt(ReprexMode::Off);
+    assert_eq!(next.render_prompt_left(), "R 09:08:02");
+}
+
+#[test]
+fn prompt_time_reaches_main_shell_and_continuation() {
+    let _guard = crate::test_utils::lock_env();
+    let formatter = PromptFormatter::new(crate::config::PromptTimeConfig {
+        format: "clock%%".into(),
+    });
+    let mut config =
+        PromptRuntimeConfig::builder(formatter, "R {time}", "+ {time}", "$ {time}").build();
+    let main = config.build_main_prompt(ReprexMode::Off);
+    assert_eq!(main.render_prompt_left(), "R clock%");
+    assert_eq!(main.render_prompt_multiline_indicator(), "+ clock%");
+    config.set_shell(true);
+    assert_eq!(
+        config
+            .build_main_prompt(ReprexMode::Off)
+            .render_prompt_left(),
+        "$ clock%"
+    );
+    assert_eq!(
+        config
+            .build_cont_prompt(ReprexMode::Off)
+            .render_prompt_left(),
+        "+ clock%"
+    );
+}
+
+#[test]
 fn test_prompt_runtime_config_cwd_placeholder_expansion() {
     // PromptFormatter::new reads SHELL while this test builds the formatter.
     let _guard = crate::test_utils::lock_env();

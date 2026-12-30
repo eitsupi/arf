@@ -37,7 +37,7 @@
 - Tree-sitter based syntax highlighting with customizable colors
 - Reprex mode with optional formatting via [Air](https://github.com/posit-dev/air) 0.9.0+ or [Arity](https://github.com/jolars/arity) 0.18.0+
 - Shell mode (`:shell` to enter, `:r` to return)
-- Configurable prompts and colors with placeholders (`{version}`, `{cwd}`, `{status}`)
+- Configurable prompts and colors with placeholders (`{version}`, [`{time}`](docs/configuration.md#local-time), `{cwd}`, `{status}`)
 - SQLite-backed persistent history with import/export support
 - IPC server for AI agent and CI integration
 - Headless mode for non-interactive environments (CI, background jobs)
