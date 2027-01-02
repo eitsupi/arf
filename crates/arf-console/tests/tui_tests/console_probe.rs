@@ -82,7 +82,7 @@ fn attach_to_console_of(pid: u32) -> Result<()> {
 
 /// Read the characters of the queued key presses without removing them.
 fn queued_characters(input: &File) -> Result<String> {
-    let mut records = vec![INPUT_RECORD::default(); 4096];
+    let mut records = vec![INPUT_RECORD::default(); 1024];
     let mut count = 0;
     ensure!(
         unsafe {
