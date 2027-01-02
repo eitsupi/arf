@@ -92,10 +92,11 @@ mod imp {
     /// The console drops the bracketed paste markers from input which arrives
     /// while VT input is off, so a paste sent during an evaluation would be
     /// replayed as typed lines. reedline turns VT input on only for each read,
-    /// and leaves it on afterwards if it was already on.
+    /// and always leaves it off afterwards, even if it was on before.
     ///
-    /// Call this when R asks for input, and `release_vt_input_to_children` when
-    /// R gets it.
+    /// Call this when R asks for input, which also stops the watcher, and again
+    /// after each read. Call `release_vt_input_to_children` when R gets the
+    /// input.
     pub(crate) fn keep_vt_input() {
         *WATCHED_EVALUATION.lock_recover() = None;
         if let Some(handle) = handle_started_without_vt_input() {

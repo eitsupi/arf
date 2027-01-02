@@ -162,6 +162,8 @@ fn read_input_loop(
         arf_libr::process_r_events();
 
         let read_result = editor.read_line(&prompt);
+        // reedline turned VT input off again, and a paste may already follow.
+        crate::console_mode::keep_vt_input();
         // Keep startup echo suppression through the raw-mode transition.
         // The original cooked mode is restored only after reedline returns,
         // so early PTY input cannot pass through an echo window.
