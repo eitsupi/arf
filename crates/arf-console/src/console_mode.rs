@@ -157,10 +157,15 @@ mod imp {
         if !started {
             return true;
         }
-        // A program which has already changed the mode wants what it set.
+        // A program which has already changed the mode wants what it set. The
+        // console cannot compare and set in one step, so decide and write from
+        // one reading to leave the program as little time as possible between.
         let handle = ORIGINAL_INPUT_HANDLE.load(Ordering::Acquire);
-        if input_mode(handle) == Some(evaluation.mode) {
-            set_vt_input(handle, false);
+        let released = evaluation.mode & !ENABLE_VIRTUAL_TERMINAL_INPUT;
+        if input_mode(handle) == Some(evaluation.mode)
+            && unsafe { SetConsoleMode(handle, released) } == 0
+        {
+            log::warn!("Failed to turn VT input off for a console program");
         }
         *watched = None;
         false
