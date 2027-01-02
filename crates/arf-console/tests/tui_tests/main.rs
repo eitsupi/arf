@@ -11,13 +11,14 @@ mod common;
 mod completion;
 mod config;
 #[cfg(windows)]
+mod console_children;
+#[cfg(windows)]
 mod console_probe;
 mod history;
 mod history_status;
 mod input;
 mod ipc;
 mod output;
-mod paste_modes;
 mod prompt;
 mod reprex;
 mod restart;

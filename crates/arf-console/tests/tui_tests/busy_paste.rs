@@ -6,14 +6,19 @@
 //! when they arrived. Otherwise each pasted line is replayed as typed input,
 //! which auto-match edits and which can be submitted line by line.
 
+#[cfg(windows)]
+use super::console_probe::ConsoleProbe;
 use super::support::{POLL_INTERVAL, PROMPT, Terminal, WAIT, run_case_with};
 use crate::common::{read_history_rows, wait_for_history_rows};
 #[cfg(windows)]
 use anyhow::Context;
 use anyhow::{Result, ensure};
 
-const RELEASE_ENV: &str = "ARF_TUI_RELEASE_FILE";
-pub const SOURCE: &str = r#"x <- c(
+pub const RELEASE_ENV: &str = "ARF_TUI_RELEASE_FILE";
+/// R code which stays busy until the release file exists.
+pub const BUSY_CODE: &str =
+    r#"cat('BUSY\n'); while (!file.exists(Sys.getenv('ARF_TUI_RELEASE_FILE'))) Sys.sleep(0.01)"#;
+const SOURCE: &str = r#"x <- c(
   1,
   2,
   3
@@ -24,57 +29,52 @@ cat('SENT', sum(x), length(x), '\n')"#;
 /// entries it leaves. Typed input can compute the right value too, but leaves
 /// one entry for each expression instead of one for the whole paste.
 #[derive(Debug, PartialEq)]
-pub struct Outcome {
+struct Outcome {
     printed: Vec<String>,
     history: Vec<String>,
-}
-
-impl Outcome {
-    pub fn one_paste() -> Self {
-        Self {
-            printed: vec!["SENT 6 3".to_owned()],
-            history: vec![SOURCE.to_owned()],
-        }
-    }
-}
-
-/// What arf is doing when the code arrives.
-pub enum Receiver {
-    Prompt,
-    Evaluation,
-    /// Evaluating, with the console modes changed since the last read.
-    #[cfg(windows)]
-    EvaluationWith(super::console_probe::PasteModes),
 }
 
 pub fn editor_input(source: &str) -> String {
     format!("\x1b[200~{}\x1b[201~\r", source.replace('\n', "\r"))
 }
 
-/// Wait until the terminal has queued all of `input` for arf's next read, so
+/// Run `code`, which starts with `BUSY_CODE`, and write `input` while R is busy.
+///
+/// Returns once the terminal has queued all of the input for the next read, so
 /// that releasing R cannot overtake it.
 #[cfg(windows)]
-fn wait_until_queued(terminal: &Terminal, input: &str) -> Result<()> {
+pub fn queue_during_evaluation(terminal: &Terminal, code: &str, input: &str) -> Result<()> {
     let pid = terminal.pid().context("missing arf PID")?;
-    let queued = super::console_probe::wait_for_queued_enters(pid, input.matches('\r').count())?;
-    eprintln!("queued during evaluation: {queued:?}");
+    let probe = ConsoleProbe::watch_for_enters(pid, input.matches('\r').count())?;
+    start_evaluation(terminal, code)?;
+    terminal.write(input)?;
+    eprintln!("queued during evaluation: {:?}", probe.queued_input()?);
     Ok(())
 }
 
 /// The cooked terminal echoes input as it queues it.
 #[cfg(unix)]
-fn wait_until_queued(terminal: &Terminal, _input: &str) -> Result<()> {
+pub fn queue_during_evaluation(terminal: &Terminal, code: &str, input: &str) -> Result<()> {
+    start_evaluation(terminal, code)?;
+    terminal.write(input)?;
     terminal.wait_for("echo of the queued input", |state, _| {
         state.text.contains("^[[201~")
     })
 }
 
-/// Send `SOURCE` to a new session, in the state given by `receiver`, and
+fn start_evaluation(terminal: &Terminal, code: &str) -> Result<()> {
+    terminal.enter(code)?;
+    terminal.wait_for("evaluation is busy", |state, _| {
+        state.text.lines().any(|line| line.trim_end() == "BUSY")
+    })
+}
+
+/// Send `SOURCE` to a new session, at its prompt or while it is `busy`, and
 /// pass what the user gets to `check`.
-pub fn send_source(
+fn send_source(
     name: &str,
     auto_match: bool,
-    receiver: Receiver,
+    busy: bool,
     check: impl FnOnce(Outcome) -> Result<()>,
 ) -> Result<()> {
     let release_dir = tempfile::tempdir()?;
@@ -94,20 +94,8 @@ pub fn send_source(
         |terminal| {
             terminal.wait_for_first_prompt()?;
             let input = editor_input(SOURCE);
-            if !matches!(receiver, Receiver::Prompt) {
-                terminal.enter(&format!(
-                    r#"cat('BUSY\n'); while (!file.exists(Sys.getenv('{RELEASE_ENV}'))) Sys.sleep(0.01)"#
-                ))?;
-                terminal.wait_for("evaluation is busy", |state, _| {
-                    state.text.lines().any(|line| line.trim_end() == "BUSY")
-                })?;
-                #[cfg(windows)]
-                if let Receiver::EvaluationWith(modes) = receiver {
-                    let pid = terminal.pid().context("missing arf PID")?;
-                    super::console_probe::set_paste_modes(pid, modes)?;
-                }
-                terminal.write(&input)?;
-                wait_until_queued(terminal, &input)?;
+            if busy {
+                queue_during_evaluation(terminal, BUSY_CODE, &input)?;
                 std::fs::write(&release_path, "release")?;
             } else {
                 terminal.write(&input)?;
@@ -148,9 +136,12 @@ pub fn send_source(
     )
 }
 
-fn assert_runs_as_one_paste(name: &str, auto_match: bool, receiver: Receiver) -> Result<()> {
-    send_source(name, auto_match, receiver, |outcome| {
-        let expected = Outcome::one_paste();
+fn assert_runs_as_one_paste(name: &str, auto_match: bool, busy: bool) -> Result<()> {
+    send_source(name, auto_match, busy, |outcome| {
+        let expected = Outcome {
+            printed: vec!["SENT 6 3".to_owned()],
+            history: vec![SOURCE.to_owned()],
+        };
         ensure!(
             outcome == expected,
             "expected {expected:?}, got {outcome:?}"
@@ -161,20 +152,50 @@ fn assert_runs_as_one_paste(name: &str, auto_match: bool, receiver: Receiver) ->
 
 #[test]
 fn code_sent_at_the_prompt_runs_as_one_paste() -> Result<()> {
-    assert_runs_as_one_paste("idle-paste", false, Receiver::Prompt)
+    assert_runs_as_one_paste("idle-paste", false, false)
 }
 
 #[test]
 fn code_sent_at_the_prompt_runs_as_one_paste_with_auto_match() -> Result<()> {
-    assert_runs_as_one_paste("idle-paste-auto-match", true, Receiver::Prompt)
+    assert_runs_as_one_paste("idle-paste-auto-match", true, false)
 }
 
 #[test]
 fn code_sent_during_evaluation_runs_as_one_paste() -> Result<()> {
-    assert_runs_as_one_paste("busy-paste", false, Receiver::Evaluation)
+    assert_runs_as_one_paste("busy-paste", false, true)
 }
 
 #[test]
 fn code_sent_during_evaluation_runs_as_one_paste_with_auto_match() -> Result<()> {
-    assert_runs_as_one_paste("busy-paste-auto-match", true, Receiver::Evaluation)
+    assert_runs_as_one_paste("busy-paste-auto-match", true, true)
+}
+
+/// The markers must not reach a prompt which the evaluation itself shows.
+#[test]
+fn paste_sent_during_evaluation_answers_readline() -> Result<()> {
+    let release_dir = tempfile::tempdir()?;
+    let release_path = release_dir.path().join("release");
+    run_case_with(
+        Terminal::builder("busy-paste-readline")
+            .env(RELEASE_ENV, release_path.to_string_lossy().into_owned()),
+        |terminal| {
+            terminal.wait_for_first_prompt()?;
+            queue_during_evaluation(
+                terminal,
+                &format!(
+                    r#"{BUSY_CODE}; answer <- readline('ask> '); cat('ANSWER', nchar(answer), answer, '\n')"#
+                ),
+                &editor_input("pasted (answer)"),
+            )?;
+            std::fs::write(&release_path, "release")?;
+            terminal.wait_for("answer and prompt", |state, line| {
+                line.trim_end() == PROMPT
+                    && state
+                        .text
+                        .lines()
+                        .any(|line| line.trim_end() == "ANSWER 15 pasted (answer)")
+            })?;
+            terminal.quit()
+        },
+    )
 }
