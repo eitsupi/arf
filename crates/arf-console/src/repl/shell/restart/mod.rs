@@ -271,13 +271,16 @@ pub fn restart_process(version: Option<&str>) {
         // wait for the child and then exit with its status code. This keeps the
         // parent alive to hold the terminal session, preventing the shell from
         // reclaiming control.
-        match build_restart_command(&exe, &args, &changes, &startup_env_carrier)
-            .stdin(Stdio::inherit())
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
-            .spawn()
-        {
-            Ok(mut child) => match child.wait() {
+        let result = crate::console_mode::without_kept_vt_input(|| {
+            build_restart_command(&exe, &args, &changes, &startup_env_carrier)
+                .stdin(Stdio::inherit())
+                .stdout(Stdio::inherit())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .map(|mut child| child.wait())
+        });
+        match result {
+            Ok(status) => match status {
                 Ok(status) => std::process::exit(status.code().unwrap_or(1)),
                 Err(e) => {
                     arf_eprintln!("Error: Failed to wait for restarted process: {}", e);

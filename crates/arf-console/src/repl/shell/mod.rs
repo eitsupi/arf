@@ -6,6 +6,7 @@ use std::io::{self, Write};
 use std::process::{Command, Stdio};
 
 use super::arf_eprintln;
+use crate::console_mode::without_kept_vt_input;
 
 pub use restart::restart_process;
 
@@ -16,6 +17,10 @@ pub use restart::restart_process;
 /// - Commands that read stdin work (cat, read)
 /// - Output streams in real-time
 pub fn execute_shell_command(cmd: &str) {
+    without_kept_vt_input(|| run_shell_command(cmd));
+}
+
+fn run_shell_command(cmd: &str) {
     #[cfg(unix)]
     let result = {
         // Use user's default shell from $SHELL, fall back to /bin/sh
@@ -59,7 +64,7 @@ pub fn confirm_action(prompt: &str) -> bool {
     let _ = io::stdout().flush();
 
     let mut input = String::new();
-    match io::stdin().read_line(&mut input) {
+    match without_kept_vt_input(|| io::stdin().read_line(&mut input)) {
         Ok(_) => {
             let response = input.trim().to_lowercase();
             response == "y" || response == "yes"

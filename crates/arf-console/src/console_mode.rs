@@ -8,7 +8,8 @@ mod imp {
     use windows_sys::Win32::{
         Foundation::{HANDLE, INVALID_HANDLE_VALUE},
         System::Console::{
-            ENABLE_ECHO_INPUT, GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE, SetConsoleMode,
+            ENABLE_ECHO_INPUT, ENABLE_VIRTUAL_TERMINAL_INPUT, GetConsoleMode, GetStdHandle,
+            STD_INPUT_HANDLE, SetConsoleMode,
         },
     };
 
@@ -66,6 +67,58 @@ mod imp {
     /// cleanup still restores all console state, including VT-input bits.
     pub(crate) fn handoff_to_reedline() -> std::io::Result<()> {
         Ok(())
+    }
+
+    /// Keep VT input on between the line editor's reads.
+    ///
+    /// The console drops the bracketed paste markers from input which arrives
+    /// while VT input is off, so a paste sent during an evaluation would be
+    /// replayed as typed lines. reedline turns VT input on only for each read,
+    /// and leaves it on afterwards if it was already on.
+    pub(crate) fn keep_vt_input() {
+        if let Some(handle) = handle_started_without_vt_input() {
+            set_vt_input(handle, true);
+        }
+    }
+
+    /// Run `f` without the VT input that `keep_vt_input` left on.
+    ///
+    /// Programs which read lines from the console get escape sequences instead
+    /// of line editing while VT input is on. A program may also restore the
+    /// mode it started with when it exits, as a restarted arf does.
+    pub(crate) fn without_kept_vt_input<R>(f: impl FnOnce() -> R) -> R {
+        let Some(handle) = handle_started_without_vt_input() else {
+            return f();
+        };
+        let was_on = set_vt_input(handle, false);
+        let result = f();
+        if was_on {
+            set_vt_input(handle, true);
+        }
+        result
+    }
+
+    /// The console input, unless arf inherited VT input and has to leave it on.
+    fn handle_started_without_vt_input() -> Option<HANDLE> {
+        (HAS_ORIGINAL_INPUT_MODE.load(Ordering::Acquire)
+            && ORIGINAL_INPUT_MODE.load(Ordering::Acquire) & ENABLE_VIRTUAL_TERMINAL_INPUT == 0)
+            .then(|| ORIGINAL_INPUT_HANDLE.load(Ordering::Acquire))
+    }
+
+    /// Turn VT input on or off, and return whether it was on.
+    fn set_vt_input(handle: HANDLE, on: bool) -> bool {
+        let mut mode = 0;
+        if unsafe { GetConsoleMode(handle, &mut mode) } == 0 {
+            log::warn!("Failed to read the console input mode");
+            return false;
+        }
+        let was_on = mode & ENABLE_VIRTUAL_TERMINAL_INPUT != 0;
+        if was_on != on
+            && unsafe { SetConsoleMode(handle, mode ^ ENABLE_VIRTUAL_TERMINAL_INPUT) } == 0
+        {
+            log::warn!("Failed to change VT input");
+        }
+        was_on
     }
 
     fn stdin_handle() -> Option<HANDLE> {
@@ -217,6 +270,14 @@ mod imp {
         }
     }
 
+    /// Nothing to keep: the Unix line discipline queues paste markers as is.
+    pub(crate) fn keep_vt_input() {}
+
+    /// Run `f`. Only Windows keeps a mode which other programs must not see.
+    pub(crate) fn without_kept_vt_input<R>(f: impl FnOnce() -> R) -> R {
+        f()
+    }
+
     fn register_atexit_restore() {
         if ATEXIT_REGISTERED.swap(true, Ordering::AcqRel) {
             return;
@@ -279,5 +340,7 @@ mod imp {
 
 pub(crate) use imp::ConsoleModeGuard;
 pub(crate) use imp::handoff_to_reedline;
+pub(crate) use imp::keep_vt_input;
 #[cfg(unix)]
 pub(crate) use imp::restore_original_input_mode;
+pub(crate) use imp::without_kept_vt_input;
