@@ -15,7 +15,7 @@
 
 use super::support::{POLL_INTERVAL, PROMPT, Terminal, WAIT, run_case_with};
 use crate::common::{read_history_rows, wait_for_history_rows};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 
 const RELEASE_ENV: &str = "ARF_TUI_RELEASE_FILE";
 const SOURCE: &str = r#"x <- c(
@@ -42,8 +42,6 @@ fn editor_input(source: &str) -> String {
 /// that releasing R cannot overtake it.
 #[cfg(windows)]
 fn wait_until_queued(terminal: &Terminal, input: &str) -> Result<()> {
-    use anyhow::Context;
-
     let pid = terminal.pid().context("missing arf PID")?;
     super::console_probe::wait_for_queued_enters(pid, input.matches('\r').count())?;
     Ok(())
@@ -96,15 +94,18 @@ fn send_source(
                 terminal.write(&input)?;
             }
 
-            // Input which was split can end anywhere, so report what it did
-            // instead of only that the expected screen never appeared.
-            let settled = terminal.wait_for("result of the sent code", |state, line| {
-                line.trim_end().ends_with(PROMPT)
-                    && state.text.lines().any(|line| line.starts_with("SENT "))
-            });
-            if let Err(error) = settled {
-                eprintln!("sent code did not finish: {error:#}");
-            }
+            // A late history read can help diagnose a timeout, but cannot satisfy the wait.
+            let diagnostics = || {
+                let output = terminal.state().map(|state| state.text);
+                let history = read_history_rows(&database);
+                format!("output: {output:?}, history: {history:?}")
+            };
+            terminal
+                .wait_for("result of the sent code", |state, line| {
+                    line.trim_end().ends_with(PROMPT)
+                        && state.text.lines().any(|line| line.starts_with("SENT "))
+                })
+                .with_context(diagnostics)?;
             let rows = wait_for_history_rows(
                 &database,
                 "sent code in history",
@@ -112,7 +113,7 @@ fn send_source(
                 POLL_INTERVAL,
                 |rows| rows.iter().any(|row| row.command.contains("'SENT'")),
             )
-            .or_else(|_| read_history_rows(&database))?;
+            .with_context(diagnostics)?;
             check(Outcome {
                 printed: terminal
                     .state()?
