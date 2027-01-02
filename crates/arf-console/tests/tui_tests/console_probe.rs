@@ -91,9 +91,12 @@ impl ConsoleProbe {
         self.report()
     }
 
-    /// Wait for the exit, and return the console input mode at that time.
-    pub fn final_input_mode(self) -> Result<u32> {
-        Ok(self.report()?.parse()?)
+    /// Wait for the exit, and return the console input modes from when the
+    /// probe attached and from after the exit.
+    pub fn input_modes(self) -> Result<(u32, u32)> {
+        let report = self.report()?;
+        let (attached, left) = report.split_once(' ').context("invalid report")?;
+        Ok((attached.parse()?, left.parse()?))
     }
 
     fn report(mut self) -> Result<String> {
@@ -131,14 +134,18 @@ fn console_probe_child() -> Result<()> {
         .context("missing report directory")?
         .into();
     attach_to_console_of(pid.parse()?)?;
-    std::fs::write(directory.join("attached"), "")?;
     let input = OpenOptions::new().read(true).write(true).open("CONIN$")?;
+    let attached_mode = input_mode(&input)?;
+    std::fs::write(directory.join("attached"), "")?;
     if enters.is_empty() {
         try_poll_until(WAIT + WAIT, POLL_INTERVAL, || {
             Ok((attached_process_count()? == 1).then_some(()))
         })?
         .context("arf did not leave the console")?;
-        std::fs::write(directory.join("report"), input_mode(&input)?.to_string())?;
+        std::fs::write(
+            directory.join("report"),
+            format!("{attached_mode} {}", input_mode(&input)?),
+        )?;
         return Ok(());
     }
     let enters: usize = enters.parse()?;

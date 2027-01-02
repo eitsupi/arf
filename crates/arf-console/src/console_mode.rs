@@ -2,14 +2,17 @@
 
 #[cfg(windows)]
 mod imp {
+    use crate::sync::LockRecover;
     use std::ffi::c_void;
+    use std::sync::Mutex;
     use std::sync::atomic::AtomicPtr;
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+    use std::time::Duration;
     use windows_sys::Win32::{
         Foundation::{HANDLE, INVALID_HANDLE_VALUE},
         System::Console::{
-            ENABLE_ECHO_INPUT, ENABLE_VIRTUAL_TERMINAL_INPUT, GetConsoleMode, GetStdHandle,
-            STD_INPUT_HANDLE, SetConsoleMode,
+            ENABLE_ECHO_INPUT, ENABLE_VIRTUAL_TERMINAL_INPUT, GetConsoleMode,
+            GetConsoleProcessList, GetStdHandle, STD_INPUT_HANDLE, SetConsoleMode,
         },
     };
 
@@ -17,6 +20,21 @@ mod imp {
     static ORIGINAL_INPUT_MODE: AtomicU32 = AtomicU32::new(0);
     static HAS_ORIGINAL_INPUT_MODE: AtomicBool = AtomicBool::new(false);
     static ATEXIT_REGISTERED: AtomicBool = AtomicBool::new(false);
+
+    /// The evaluation being watched for child processes, if any. The watcher
+    /// changes the console only while it holds this lock, so clearing the value
+    /// stops it before the R thread changes the console itself.
+    static WATCHED_EVALUATION: Mutex<Option<Evaluation>> = Mutex::new(None);
+    static NEXT_EVALUATION_ID: AtomicU64 = AtomicU64::new(0);
+    const WATCH_INTERVAL: Duration = Duration::from_millis(20);
+
+    struct Evaluation {
+        id: u64,
+        /// The input mode which the evaluation started with.
+        mode: u32,
+        /// The processes which already shared the console with arf.
+        processes: Vec<u32>,
+    }
 
     /// Restores the original console input mode when dropped.
     ///
@@ -75,17 +93,104 @@ mod imp {
     /// while VT input is off, so a paste sent during an evaluation would be
     /// replayed as typed lines. reedline turns VT input on only for each read,
     /// and leaves it on afterwards if it was already on.
+    ///
+    /// Call this when R asks for input, and `release_vt_input_to_children` when
+    /// R gets it.
     pub(crate) fn keep_vt_input() {
+        *WATCHED_EVALUATION.lock_recover() = None;
         if let Some(handle) = handle_started_without_vt_input() {
             set_vt_input(handle, true);
         }
     }
 
-    /// Run `f` without the VT input that `keep_vt_input` left on.
+    /// Turn VT input off once the evaluation that is about to start runs a
+    /// program on this console.
     ///
     /// Programs which read lines from the console get escape sequences instead
-    /// of line editing while VT input is on. A program may also restore the
-    /// mode it started with when it exits, as a restarted arf does.
+    /// of line editing while VT input is on. R starts programs without telling
+    /// arf, so watch the processes attached to the console. After one starts,
+    /// VT input stays off until R asks for input again: turning it back on
+    /// could change the console while something else is using it.
+    pub(crate) fn release_vt_input_to_children() {
+        let Some(handle) = handle_started_without_vt_input() else {
+            return;
+        };
+        let Some(mode) = input_mode(handle) else {
+            return;
+        };
+        if mode & ENABLE_VIRTUAL_TERMINAL_INPUT == 0 {
+            return;
+        }
+        let Some(processes) = console_processes() else {
+            set_vt_input(handle, false);
+            return;
+        };
+        let mut watched = WATCHED_EVALUATION.lock_recover();
+        let id = NEXT_EVALUATION_ID.fetch_add(1, Ordering::Relaxed);
+        let watcher = std::thread::Builder::new()
+            .name("arf-console-watch".to_owned())
+            .spawn(move || while watch_for_children(id) {});
+        if let Err(error) = watcher {
+            log::warn!("Failed to watch for console programs: {error}");
+            set_vt_input(handle, false);
+            return;
+        }
+        *watched = Some(Evaluation {
+            id,
+            mode,
+            processes,
+        });
+    }
+
+    /// Check once for a new process, and return whether to check again.
+    fn watch_for_children(id: u64) -> bool {
+        std::thread::sleep(WATCH_INTERVAL);
+        let mut watched = WATCHED_EVALUATION.lock_recover();
+        let Some(evaluation) = watched.as_ref().filter(|evaluation| evaluation.id == id) else {
+            return false;
+        };
+        let started = console_processes().is_none_or(|processes| {
+            processes
+                .iter()
+                .any(|process| !evaluation.processes.contains(process))
+        });
+        if !started {
+            return true;
+        }
+        // A program which has already changed the mode wants what it set.
+        let handle = ORIGINAL_INPUT_HANDLE.load(Ordering::Acquire);
+        if input_mode(handle) == Some(evaluation.mode) {
+            set_vt_input(handle, false);
+        }
+        *watched = None;
+        false
+    }
+
+    /// The processes attached to this console, or `None` if they are unknown.
+    fn console_processes() -> Option<Vec<u32>> {
+        let mut processes = vec![0; 64];
+        loop {
+            let capacity = processes.len().try_into().ok()?;
+            let count = unsafe { GetConsoleProcessList(processes.as_mut_ptr(), capacity) };
+            if count == 0 {
+                return None;
+            }
+            let count = count as usize;
+            // A list that does not fit is not stored at all.
+            let fits = count <= processes.len();
+            processes.resize(count, 0);
+            if fits {
+                return Some(processes);
+            }
+        }
+    }
+
+    /// Run `f` without the VT input that `keep_vt_input` left on.
+    ///
+    /// Use this for programs which arf itself starts on the console, and for
+    /// arf's own line reads. It covers a program from its start, which matters
+    /// if the program saves the mode to restore it later, as a restarted arf
+    /// does.
     pub(crate) fn without_kept_vt_input<R>(f: impl FnOnce() -> R) -> R {
         let Some(handle) = handle_started_without_vt_input() else {
             return f();
@@ -107,11 +212,9 @@ mod imp {
 
     /// Turn VT input on or off, and return whether it was on.
     fn set_vt_input(handle: HANDLE, on: bool) -> bool {
-        let mut mode = 0;
-        if unsafe { GetConsoleMode(handle, &mut mode) } == 0 {
-            log::warn!("Failed to read the console input mode");
+        let Some(mode) = input_mode(handle) else {
             return false;
-        }
+        };
         let was_on = mode & ENABLE_VIRTUAL_TERMINAL_INPUT != 0;
         if was_on != on
             && unsafe { SetConsoleMode(handle, mode ^ ENABLE_VIRTUAL_TERMINAL_INPUT) } == 0
@@ -119,6 +222,15 @@ mod imp {
             log::warn!("Failed to change VT input");
         }
         was_on
+    }
+
+    fn input_mode(handle: HANDLE) -> Option<u32> {
+        let mut mode = 0;
+        if unsafe { GetConsoleMode(handle, &mut mode) } == 0 {
+            log::warn!("Failed to read the console input mode");
+            return None;
+        }
+        Some(mode)
     }
 
     fn stdin_handle() -> Option<HANDLE> {
@@ -154,6 +266,11 @@ mod imp {
     }
 
     pub(crate) fn restore_original_input_mode() {
+        // Stop the watcher, but do not wait for it: this also runs at exit,
+        // when its thread may already be gone.
+        if let Ok(mut watched) = WATCHED_EVALUATION.try_lock() {
+            *watched = None;
+        }
         if !HAS_ORIGINAL_INPUT_MODE.swap(false, Ordering::AcqRel) {
             return;
         }
@@ -273,6 +390,9 @@ mod imp {
     /// Nothing to keep: the Unix line discipline queues paste markers as is.
     pub(crate) fn keep_vt_input() {}
 
+    /// Nothing is kept, so there is nothing to release.
+    pub(crate) fn release_vt_input_to_children() {}
+
     /// Run `f`. Only Windows keeps a mode which other programs must not see.
     pub(crate) fn without_kept_vt_input<R>(f: impl FnOnce() -> R) -> R {
         f()
@@ -341,6 +461,7 @@ mod imp {
 pub(crate) use imp::ConsoleModeGuard;
 pub(crate) use imp::handoff_to_reedline;
 pub(crate) use imp::keep_vt_input;
+pub(crate) use imp::release_vt_input_to_children;
 #[cfg(unix)]
 pub(crate) use imp::restore_original_input_mode;
 pub(crate) use imp::without_kept_vt_input;

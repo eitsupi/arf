@@ -81,11 +81,14 @@ fn exit_restores_the_input_mode(
         session(terminal)?;
         let probe = ConsoleProbe::watch_for_exit(terminal.pid().context("missing arf PID")?)?;
         terminal.quit()?;
-        let mode = probe.final_input_mode()?;
+        // The line editor was reading when the probe attached, so the modes may
+        // differ in what the editor changes, and in nothing else.
+        let (editing, left) = probe.input_modes()?;
         let cooked = ENABLE_ECHO_INPUT | ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT;
+        let expected = (editing | cooked) & !ENABLE_VIRTUAL_TERMINAL_INPUT;
         ensure!(
-            mode & (cooked | ENABLE_VIRTUAL_TERMINAL_INPUT) == cooked,
-            "arf left the console input mode {mode:#06x}"
+            left == expected,
+            "expected the console input mode {expected:#06x} after the exit, found {left:#06x}"
         );
         Ok(())
     })

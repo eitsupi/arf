@@ -30,6 +30,12 @@ pub(super) fn read_console_callback(
     prompt_info: arf_libr::ReadConsolePromptInfo,
 ) -> ReadConsoleResult {
     crate::console_mode::keep_vt_input();
+    let result = read_console(r_prompt, prompt_info);
+    crate::console_mode::release_vt_input_to_children();
+    result
+}
+
+fn read_console(r_prompt: &str, prompt_info: arf_libr::ReadConsolePromptInfo) -> ReadConsoleResult {
     REPL_STATE.with(|state| {
         // Use try_borrow_mut to detect re-entrant calls.
         // This is a defensive measure in case R unexpectedly calls ReadConsole
