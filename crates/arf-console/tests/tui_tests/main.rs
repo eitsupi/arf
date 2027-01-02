@@ -5,10 +5,13 @@
 //! These cases verify interactive screen and prompt behavior, plus the raw
 //! JSON-RPC transport shape in the `ipc` module.
 
+mod busy_paste;
 #[path = "../common/mod.rs"]
 mod common;
 mod completion;
 mod config;
+#[cfg(windows)]
+mod console_probe;
 mod history;
 mod history_status;
 mod input;
